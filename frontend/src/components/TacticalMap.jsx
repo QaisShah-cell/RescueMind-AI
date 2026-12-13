@@ -12,7 +12,6 @@ import {
   Phone,
   Satellite,
   TrafficCone,
-  Moon,
   Crosshair,
   ChevronDown,
   ChevronUp,
@@ -70,7 +69,7 @@ export default function TacticalMap({
   const simRef = useRef({ running: true, speed: 1, lastTs: 0, vehicles: {} });
   const layersPopoverRef = useRef(null);
 
-  // Base map mode: Satellite, Traffic Streets, or Dark Ops
+  // Base map mode: Satellite or Traffic Streets
   const [baseLayer, setBaseLayer] = useState('satellite');
 
   // Clean by default: only show highlighted incident, its assigned unit(s), and its assigned hospital(s).
@@ -1705,15 +1704,6 @@ export default function TacticalMap({
             >
               <TrafficCone className="w-3 h-3" />
               <span>Traffic</span>
-            </button>
-            <button
-              onClick={() => switchBaseLayer('dark')}
-              className={`px-2.5 py-1 rounded-lg font-medium transition flex items-center gap-1.5 ${
-                baseLayer === 'dark' ? 'bg-indigo-500/20 text-indigo-800 dark:text-indigo-200 border border-indigo-500/35' : 'text-slate-600 dark:text-slate-400 hover:text-slate-950 dark:hover:text-white'
-              }`}
-            >
-              <Moon className="w-3 h-3" />
-              <span>Dark</span>
             </button>
           </div>
 

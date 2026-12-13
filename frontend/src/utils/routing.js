@@ -288,7 +288,7 @@ export function isWithinLahore(lat, lon) {
 }
 
 /**
- * Satellite, OSM Streets / Traffic, and Tactical Dark Ops layers (zero API keys needed).
+ * Satellite and OSM Streets / Traffic layers (zero API keys needed).
  */
 export function createMapTileLayers() {
   return {
@@ -302,11 +302,6 @@ export function createMapTileLayers() {
     ]),
     traffic: L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
       attribution: '&copy; OpenStreetMap · Street & Traffic Layer',
-      maxZoom: 19,
-    }),
-    dark: L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', {
-      attribution: '&copy; OpenStreetMap &copy; CARTO',
-      subdomains: 'abcd',
       maxZoom: 19,
     }),
   };
