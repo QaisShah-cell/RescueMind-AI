@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>RescueMind AI — Emergency Dispatch &amp; Hospital Coordination</title>
+    <script>
+      (function () {
+        try {
+          var t = localStorage.getItem('rm_theme_v1');
+          var mode = (t === 'light' || t === 'dark') ? t : 'dark';
+          var root = document.documentElement;
+          root.classList.remove('light', 'dark');
+          root.classList.add(mode);
+        } catch (e) {}
+      })();
+    </script>
+    <script type="module" crossorigin src="/assets/index-8Bgyde7_.js"></script>
+    <link rel="stylesheet" crossorigin href="/assets/index-CNNf7BUj.css">
+  </head>
+  <body class="antialiased selection:bg-sky-500/25">
+    <div id="root"></div>
+  </body>
+</html>

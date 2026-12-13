@@ -1,0 +1,338 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;600;700&display=swap');
+@import "tailwindcss";
+@import "leaflet/dist/leaflet.css";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+* {
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+:root {
+  color-scheme: light;
+  --rm-bg: #f8fafc;
+  --rm-bg-elev: #ffffff;
+  --rm-text: #0f172a;
+  --rm-muted: #475569;
+  --rm-border: rgba(15, 23, 42, 0.09);
+  --rm-border-strong: rgba(15, 23, 42, 0.16);
+}
+
+html.dark {
+  color-scheme: dark;
+  --rm-bg: #05070c;
+  --rm-bg-elev: #0a0f1a;
+  --rm-text: #f1f5f9;
+  --rm-muted: #94a3b8;
+  --rm-border: rgba(255, 255, 255, 0.09);
+  --rm-border-strong: rgba(255, 255, 255, 0.16);
+}
+
+body {
+  background-color: var(--rm-bg);
+  color: var(--rm-text);
+  transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+::-webkit-scrollbar { width: 5px; height: 5px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: rgba(100, 116, 139, 0.28); border-radius: 99px; }
+::-webkit-scrollbar-thumb:hover { background: rgba(100, 116, 139, 0.45); }
+
+/* Adaptive Architectural Surfaces (Light + Dark) */
+.rm-surface {
+  position: relative;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 10px 30px -12px rgba(15, 23, 42, 0.08), 0 1px 2px rgba(15, 23, 42, 0.04);
+  backdrop-filter: blur(20px) saturate(140%);
+}
+html.dark .rm-surface {
+  background: linear-gradient(155deg, rgba(19, 25, 40, 0.72) 0%, rgba(10, 14, 24, 0.86) 58%, rgba(6, 9, 16, 0.94) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.09),
+    0 20px 44px -16px rgba(0, 0, 0, 0.75);
+  backdrop-filter: blur(24px) saturate(150%);
+}
+
+.rm-surface-hover {
+  transition:
+    transform 0.28s cubic-bezier(.16, 1, .3, 1),
+    border-color 0.22s ease,
+    box-shadow 0.28s cubic-bezier(.16, 1, .3, 1),
+    background 0.22s ease;
+}
+.rm-surface-hover:hover {
+  transform: translateY(-2px);
+  border-color: rgba(15, 23, 42, 0.16);
+  box-shadow: 0 18px 40px -14px rgba(15, 23, 42, 0.12);
+}
+html.dark .rm-surface-hover:hover {
+  border-color: rgba(255, 255, 255, 0.19);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    0 26px 56px -14px rgba(0, 0, 0, 0.88);
+}
+
+.rm-card-glow {
+  position: relative;
+  overflow: hidden;
+}
+.rm-card-glow::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 15%), rgba(15, 23, 42, 0.03), transparent 60%);
+  opacity: 0;
+  transition: opacity 0.3s ease;
+  pointer-events: none;
+}
+html.dark .rm-card-glow::after {
+  background: radial-gradient(360px circle at var(--mx, 50%) var(--my, 15%), rgba(255, 255, 255, 0.065), transparent 60%);
+}
+.rm-card-glow:hover::after {
+  opacity: 1;
+}
+
+.rm-specular::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 12%;
+  right: 12%;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(14, 165, 233, 0.4), rgba(16, 185, 129, 0.25), transparent);
+  pointer-events: none;
+}
+html.dark .rm-specular::before {
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28), rgba(56, 189, 248, 0.35), transparent);
+}
+
+@keyframes rmRouteFlow {
+  0% { stroke-dashoffset: 48; }
+  100% { stroke-dashoffset: 0; }
+}
+.rm-route-flow {
+  stroke-dasharray: 7 5;
+  animation: rmRouteFlow 1.6s linear infinite;
+}
+
+@keyframes rmFloatGentle {
+  0%, 100% { transform: translateY(0px); }
+  50% { transform: translateY(-4px); }
+}
+.rm-float {
+  animation: rmFloatGentle 6s ease-in-out infinite;
+}
+
+.rm-glass {
+  background: rgba(255, 255, 255, 0.9);
+  backdrop-filter: blur(24px) saturate(160%);
+  border: 1px solid rgba(15, 23, 42, 0.1);
+  box-shadow: 0 18px 42px -12px rgba(15, 23, 42, 0.14);
+}
+html.dark .rm-glass {
+  background: rgba(7, 10, 18, 0.86);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 24px 52px -12px rgba(0, 0, 0, 0.86);
+}
+
+.rm-input {
+  background: #ffffff;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  color: #0f172a;
+  border-radius: 0.75rem;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
+}
+.rm-input:hover {
+  border-color: rgba(15, 23, 42, 0.26);
+}
+.rm-input:focus {
+  outline: none;
+  border-color: #0284c7;
+  box-shadow: 0 0 0 3px rgba(2, 132, 199, 0.14);
+}
+html.dark .rm-input {
+  background: rgba(5, 8, 14, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #f4f6fb;
+}
+html.dark .rm-input:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+}
+html.dark .rm-input:focus {
+  background: rgba(7, 11, 20, 1);
+  border-color: #38bdf8;
+  box-shadow: 0 0 0 3px rgba(56, 189, 248, 0.16);
+}
+
+.grid-bg {
+  background-color: #f8fafc;
+  background-image:
+    radial-gradient(ellipse 75% 42% at 50% -10%, rgba(14, 165, 233, 0.08), transparent),
+    radial-gradient(ellipse 45% 35% at 90% 15%, rgba(244, 63, 94, 0.045), transparent),
+    linear-gradient(rgba(15, 23, 42, 0.025) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(15, 23, 42, 0.025) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+}
+html.dark .grid-bg {
+  background-color: #05070c;
+  background-image:
+    radial-gradient(ellipse 75% 48% at 50% -14%, rgba(56, 189, 248, 0.1), transparent),
+    radial-gradient(ellipse 48% 36% at 88% 18%, rgba(244, 63, 94, 0.055), transparent),
+    radial-gradient(ellipse 45% 35% at 10% 80%, rgba(16, 185, 129, 0.045), transparent),
+    linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px);
+  background-size: 100% 100%, 100% 100%, 100% 100%, 48px 48px, 48px 48px;
+}
+
+@keyframes rmFadeUp {
+  from { opacity: 0; transform: translateY(12px) scale(0.992); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.rm-anim { animation: rmFadeUp 0.42s cubic-bezier(.16, 1, .3, 1) both; }
+
+@keyframes rmToastIn {
+  from { opacity: 0; transform: translateY(-8px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.rm-toast { animation: rmToastIn 0.28s cubic-bezier(.16, 1, .3, 1) both; }
+
+@keyframes rmToastTimer {
+  from { transform: scaleX(1); }
+  to { transform: scaleX(0); }
+}
+.rm-toast-bar {
+  transform-origin: left center;
+  animation: rmToastTimer 5.2s linear forwards;
+}
+
+@keyframes rmModalPop {
+  from { opacity: 0; transform: scale(0.95) translateY(8px); }
+  to { opacity: 1; transform: scale(1) translateY(0); }
+}
+.rm-modal { animation: rmModalPop 0.24s cubic-bezier(.16, 1, .3, 1) both; }
+
+@keyframes rmProgressShimmer {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(220%); }
+}
+.rm-progress-bar {
+  position: relative;
+  overflow: hidden;
+}
+.rm-progress-bar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.45), transparent);
+  animation: rmProgressShimmer 2s ease-in-out infinite;
+}
+
+@keyframes topoDashMove {
+  0% { stroke-dashoffset: 320; }
+  100% { stroke-dashoffset: 0; }
+}
+.topo-line {
+  stroke-dasharray: 14 9;
+  animation: topoDashMove 16s linear infinite;
+}
+.topo-line-slow {
+  stroke-dasharray: 20 12;
+  animation: topoDashMove 24s linear infinite reverse;
+}
+
+@keyframes topoBreathe {
+  0%, 100% { opacity: 0.45; transform: scale(1); }
+  50% { opacity: 0.72; transform: scale(1.01); }
+}
+.topo-breathe {
+  transform-origin: center;
+  animation: topoBreathe 8s ease-in-out infinite;
+}
+
+.stagger-1 { animation-delay: 0.04s; }
+.stagger-2 { animation-delay: 0.08s; }
+.stagger-3 { animation-delay: 0.12s; }
+.stagger-4 { animation-delay: 0.16s; }
+.stagger-5 { animation-delay: 0.20s; }
+
+@keyframes radarPing {
+  0% { transform: scale(0.72); opacity: 0.95; }
+  100% { transform: scale(2.8); opacity: 0; }
+}
+.radar-ring {
+  position: absolute;
+  inset: -7px;
+  border-radius: 9999px;
+  border: 2px solid #f43f5e;
+  animation: radarPing 1.85s cubic-bezier(0, 0, 0.2, 1) infinite;
+}
+
+/* Alternating Emergency Strobe Animations for 3D Vehicle Models */
+@keyframes strobeRed {
+  0%, 48% { opacity: 1; filter: drop-shadow(0 0 8px #ef4444); }
+  50%, 100% { opacity: 0.22; filter: none; }
+}
+@keyframes strobeBlue {
+  0%, 48% { opacity: 0.22; filter: none; }
+  50%, 100% { opacity: 1; filter: drop-shadow(0 0 8px #38bdf8); }
+}
+.veh-strobe-a { animation: strobeRed 0.48s steps(2, end) infinite; }
+.veh-strobe-b { animation: strobeBlue 0.48s steps(2, end) infinite; }
+
+.map-pill-label {
+  background: rgba(6, 9, 16, 0.92);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.65);
+  white-space: nowrap;
+  pointer-events: auto;
+  transition: transform 0.18s ease, border-color 0.18s ease;
+}
+.map-pill-label:hover {
+  transform: scale(1.05);
+}
+
+.leaflet-popup-content-wrapper {
+  background: rgba(255, 255, 255, 0.98) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  border-radius: 14px !important;
+  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.18) !important;
+}
+.leaflet-popup-tip { background: rgba(255, 255, 255, 0.98) !important; }
+.leaflet-tooltip {
+  background: rgba(255, 255, 255, 0.98) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  border-radius: 9px !important;
+  font-size: 11px !important;
+  padding: 5px 10px !important;
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14) !important;
+}
+.leaflet-container { background: #e2e8f0 !important; }
+
+html.dark .leaflet-popup-content-wrapper {
+  background: rgba(8, 12, 22, 0.97) !important;
+  color: #f4f6fb !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  box-shadow: 0 24px 48px rgba(0, 0, 0, 0.85) !important;
+}
+html.dark .leaflet-popup-tip { background: rgba(8, 12, 22, 0.97) !important; }
+html.dark .leaflet-tooltip {
+  background: rgba(6, 9, 16, 0.96) !important;
+  color: #f4f6fb !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.65) !important;
+}
+html.dark .leaflet-container { background: #05070c !important; }
