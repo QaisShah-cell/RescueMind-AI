@@ -49,6 +49,7 @@ export default function TacticalMap({
   onlyIncidentId = null,
   onSelectIncident,
   onResolveIncident,
+  onConfirmTriage = null,
   onToggleTeam,
   onToggleRoad,
   onUpdateRoadTraffic,
@@ -1426,7 +1427,15 @@ export default function TacticalMap({
 
           {!hudCollapsed && (
             <div className="p-4 space-y-3">
-              <TriageBar plan={selPlan} compact />
+              {(() => {
+                // The confirm button appears once the rescue team is on scene (or was already used).
+                const rt = (selLive?.rescueText || '').toLowerCase();
+                const at = (selLive?.ambText || '').toLowerCase();
+                const onScene = ['extracting', 'stabiliz', 'secured', 'on scene', 'rescuing', 'boarding', 'transporting', 'handed over'].some(k => rt.includes(k))
+                  || ['loading', 'admitted', 'transporting'].some(k => at.includes(k));
+                const canConfirm = onConfirmTriage && (onScene || selPlan.triage?.source === 'confirmed');
+                return <TriageBar plan={selPlan} compact onConfirm={canConfirm ? onConfirmTriage : null} />;
+              })()}
               {/* Telemetry Stepper */}
               {(() => {
                 const rt = selLive?.rescueText || '';

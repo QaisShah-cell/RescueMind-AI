@@ -104,6 +104,50 @@ def test_triage_higher_severity_sends_more_to_hospital():
     assert high > low
 
 
+def test_incident_triage_uses_estimate_when_nothing_else_known():
+    t = ai.incident_triage(report(1, 2, "Earthquake", 5, 20))
+    assert t["source"] == "estimate"
+    assert (t["critical"], t["serious"], t["minor"]) == (5, 7, 8)
+
+
+def test_incident_triage_uses_caller_answers():
+    rep = report(1, 2, "Road Accident", 3, 10)
+    rep.update(caller_unconscious=4, caller_bleeding=3, caller_trapped=0)
+    t = ai.incident_triage(rep)
+    assert t["source"] == "caller"
+    assert t["critical"] == 4 and t["serious"] == 3 and t["minor"] == 3
+    assert t["critical"] + t["serious"] + t["minor"] == 10
+
+
+def test_caller_answers_never_go_below_half_the_estimate():
+    rep = report(1, 2, "Earthquake", 5, 20)          # estimate: 5 critical, 7 serious
+    rep.update(caller_unconscious=0, caller_bleeding=0, caller_trapped=0)
+    t = ai.incident_triage(rep)
+    assert t["critical"] >= 2 and t["serious"] >= 3   # a single caller can't see everyone
+
+
+def test_trapped_people_count_as_needing_hospital():
+    rep = report(1, 2, "Building Collapse", 3, 10)
+    rep.update(caller_unconscious=1, caller_bleeding=0, caller_trapped=6)
+    t = ai.incident_triage(rep)
+    assert t["hospital_needed"] >= 6
+
+
+def test_confirmed_triage_overrides_everything_and_changes_the_plan():
+    rep = report(1, 2, "Earthquake", 5, 20)
+    rep.update(caller_unconscious=8, caller_bleeding=8)
+    hosps = [hospital(1, 3, total=50)]
+    teams = [team(1, 1, "rescue")]
+    before = ai.build_plan(NODES, roads(), [rep], teams, hosps)[0]
+
+    rep.update(conf_critical=1, conf_serious=2, conf_minor=17)   # team found far fewer injured
+    after = ai.build_plan(NODES, roads(), [rep], teams, hosps)[0]
+    assert after["triage"]["source"] == "confirmed"
+    assert after["triage"]["hospital_needed"] == 3
+    assert after["hospital"]["reserved"] == 3 < before["hospital"]["reserved"]
+    assert after["ambulances"] <= before["ambulances"]
+
+
 def test_ambulance_trips_respect_capacity():
     t = ai.ambulance_trips(9, to_incident_min=6, to_hospital_min=5)
     assert t["ambulances"] == ai.MAX_AMBULANCES_PER_HOSPITAL

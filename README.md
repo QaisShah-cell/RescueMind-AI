@@ -45,10 +45,11 @@ Public SOS users just sign up with a name and phone number.
 1. Open **Command Center**, sign in, and click **Load Demo**. Three emergencies are created and dispatched instantly.
 2. **Tactical Map**: watch the rescue unit drive the A\* route, then ambulances carry patients to hospital in several trips (`AMB x3 · TRIP 2/5`). Use the **5x** button to speed up.
 3. **Dispatch Plan**: every incident shows its priority, the **triage bar** (critical / serious / minor), the assigned team and the hospitals. The **Team Allocation** card at the top compares *Greedy* with *Optimal (Hungarian)* and lets you switch.
-4. Click **Simulate Blockage** (or block a road in **Road Network**): A\* finds a new route and the **Replan Log** explains what changed.
-5. **Stations & Fleet**: mark an assigned team unavailable; another team is chosen.
-6. **Major Hospitals**: fill up a hospital's beds; patients go elsewhere, or show as *waiting for a bed* until beds free up.
-7. **Public SOS**: report a new emergency as a citizen; it is auto-dispatched and can be tracked with its tracking ID.
+4. When the rescue unit reaches the scene, click **Confirm triage** (map panel or Dispatch Plan) and enter the real counts: the bar turns from *Estimated* to *Confirmed on scene ✓* and ambulances/beds are re-planned.
+5. Click **Simulate Blockage** (or block a road in **Road Network**): A\* finds a new route and the **Replan Log** explains what changed.
+6. **Stations & Fleet**: mark an assigned team unavailable; another team is chosen.
+7. **Major Hospitals**: fill up a hospital's beds; patients go elsewhere, or show as *waiting for a bed* until beds free up.
+8. **Public SOS**: report a new emergency as a citizen and answer the optional *Injured people* questions; it is auto-dispatched with a *From caller* triage and can be tracked with its tracking ID.
 
 ---
 
@@ -74,8 +75,16 @@ Every affected person is put into one group, so **nobody is lost**:
 | 🟡 Serious | needs treatment | hospital |
 | 🟢 Minor | walking wounded | treated on scene by the rescue team and released |
 
-The split depends on the incident type (a building collapse has more critical cases than a flood) and on severity (severity 1 → ×0.6, 3 → ×1.0, 5 → ×1.4).
-Example: earthquake, severity 5, 20 people → 5 critical, 7 serious, 8 minor → **12 need hospital**.
+Before the rescue team arrives nobody really knows who is hurt, so the numbers improve in 3 stages (`incident_triage()`):
+
+| Stage | Source | Shown as |
+|---|---|---|
+| 1. SOS sent | **AI estimate** from incident type and severity (severity 1 → ×0.6, 3 → ×1.0, 5 → ×1.4) | *Estimated* — faded, striped bar |
+| 2. Caller answered | **Caller answers** on the SOS form: how many unconscious / bleeding badly / trapped (never below half the AI estimate, since one caller can't see everyone) | *From caller* — faded bar |
+| 3. Team on scene | **Confirmed** counts the rescue team radios in (dispatcher clicks *Confirm triage*) | *Confirmed on scene ✓* — solid bar |
+
+Example: earthquake, severity 5, 20 people → AI estimate 5 critical, 7 serious, 8 minor → **12 need hospital**.
+When the team confirms, say, 1 critical and 2 serious, the plan is rebuilt at once: 9 beds are released for other incidents, fewer ambulances are sent, and the Replan Log records *"3 need hospital (estimated 12) — 9 bed(s) released"*.
 
 ### 4. Team allocation — `allocate_teams()` (Hungarian algorithm)
 Each team can go to one incident. The cost of sending a team is
@@ -106,7 +115,7 @@ At the top of `backend/ai.py`: `AMBULANCE_CAPACITY`, `MAX_AMBULANCES_PER_HOSPITA
 ---
 
 ## Tests
-The AI engine has **120 automated tests** in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, and the bed waiting list.
+The AI engine has **125 automated tests** in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity; estimate vs caller vs confirmed), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, and the bed waiting list.
 
 ```
 venv\Scripts\python -m pip install -r requirements-dev.txt

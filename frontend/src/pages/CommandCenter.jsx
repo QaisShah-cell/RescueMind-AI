@@ -27,6 +27,7 @@ import TacticalMap from '../components/TacticalMap';
 import IncidentIcon from '../components/IncidentIcon';
 import TriageBar from '../components/TriageBar';
 import AllocationCard from '../components/AllocationCard';
+import TriageConfirmDialog from '../components/TriageConfirmDialog';
 import AnimatedNumber from '../components/AnimatedNumber';
 import StaffLoginGate from '../components/StaffLoginGate';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -57,6 +58,11 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
   const [roadSearch, setRoadSearch] = useState('');
   const [modal, setModal] = useState(null);
   const [confirmState, setConfirmState] = useState(null);
+  const [triagePlan, setTriagePlan] = useState(null);
+  const submitTriage = async (p, vals) => {
+    setTriagePlan(null);
+    await act(`/api/reports/${p.incident.id}/triage`, 'POST', vals, 'Triage confirmed on scene — plan updated', 'staff');
+  };
 
   const [miTypes, setMiTypes] = useState(['Earthquake']);
   const [miNode, setMiNode] = useState('');
@@ -418,6 +424,7 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
                     zoomTrigger={zoomTrigger}
                     onSelectIncident={id => setSelectedId(id)}
                     onResolveIncident={id => act(`/api/reports/${id}/resolve`, 'POST', null, `Incident #${id} resolved`, 'staff')}
+                    onConfirmTriage={setTriagePlan}
                     onToggleTeam={id => act(`/api/teams/${id}/toggle`, 'POST', null, '', 'staff')}
                     onToggleRoad={id => act(`/api/roads/${id}/toggle`, 'POST', null, '', 'staff')}
                     onUpdateRoadTraffic={(id, traffic) => act(`/api/roads/${id}/traffic`, 'PATCH', { traffic }, `Road traffic set to ×${traffic}`, 'staff')}
@@ -516,7 +523,7 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
                             <div className="text-xs text-slate-500 dark:text-slate-400 mt-1">
                               Priority {p.score} · Severity {p.incident.severity}/5 · {p.incident.people} affected · Caller: <strong className="text-slate-800 dark:text-slate-200">{p.incident.reporter_name}</strong>
                             </div>
-                            <div className="mt-2 max-w-md"><TriageBar plan={p} /></div>
+                            <div className="mt-2 max-w-md"><TriageBar plan={p} onConfirm={setTriagePlan} /></div>
                           </div>
                         </div>
                         <div className="flex gap-2">
@@ -996,6 +1003,8 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
             </div>
           </div>
         )}
+
+        <TriageConfirmDialog plan={triagePlan} onSubmit={submitTriage} onCancel={() => setTriagePlan(null)} />
 
         <ConfirmDialog
           open={Boolean(confirmState)}

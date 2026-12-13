@@ -48,6 +48,16 @@ class ReportIn(BaseModel):
     reporter_name: str = "Anonymous"
     reporter_role: str = "Public"
     reporter_phone: str = ""
+    # optional caller answers (None = not answered)
+    caller_unconscious: Optional[int] = Field(default=None, ge=0, le=100000)
+    caller_bleeding: Optional[int] = Field(default=None, ge=0, le=100000)
+    caller_trapped: Optional[int] = Field(default=None, ge=0, le=100000)
+
+
+class TriageConfirmIn(BaseModel):
+    critical: int = Field(ge=0, le=100000)
+    serious: int = Field(ge=0, le=100000)
+    minor: int = Field(ge=0, le=100000)
 
 
 class PublicSignupIn(BaseModel):
@@ -716,7 +726,8 @@ def create_report(r: ReportIn, authorization: Optional[str] = Header(default=Non
     tracking_id = db.generate_tracking_id()
     report_id = db.execute(
         "INSERT INTO reports(tracking_id,incident_type,node_id,lat,lon,severity,people,description,"
-        "reporter_name,reporter_role,reporter_phone,public_user_id,status,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'approved',?)",
+        "reporter_name,reporter_role,reporter_phone,public_user_id,status,created_at,"
+        "caller_unconscious,caller_bleeding,caller_trapped) VALUES (?,?,?,?,?,?,?,?,?,?,?,?, 'approved',?,?,?,?)",
         (
             tracking_id,
             combined_type,
@@ -724,13 +735,17 @@ def create_report(r: ReportIn, authorization: Optional[str] = Header(default=Non
             final_lat,
             final_lon,
             r.severity,
-            r.people,
+            # people affected can't be fewer than the injured the caller described
+            max(r.people, (r.caller_unconscious or 0) + (r.caller_bleeding or 0), r.caller_trapped or 0),
             r.description.strip(),
             rep_name,
             r.reporter_role or "Public",
             rep_phone,
             public_user_id,
             db.now(),
+            r.caller_unconscious,
+            r.caller_bleeding,
+            r.caller_trapped,
         ),
     )
 
@@ -786,6 +801,46 @@ def reject_report(report_id: int, authorization: Optional[str] = Header(default=
     _require_staff(authorization)
     set_report_status(report_id, ["pending"], "rejected")
     return {"ok": True, "changes": []}
+
+
+@app.post("/api/reports/{report_id}/triage")
+def confirm_triage(report_id: int, body: TriageConfirmIn, authorization: Optional[str] = Header(default=None)):
+    """Rescue team reports the real START triage counts from the scene; the plan is corrected."""
+    _require_staff(authorization)
+    rep = db.query("SELECT * FROM reports WHERE id=?", (report_id,), one=True)
+    if not rep:
+        raise HTTPException(404, "Incident not found")
+    if rep["status"] != "approved":
+        raise HTTPException(400, "Triage can only be confirmed for an active incident")
+
+    before = next((p for p in current_plan() if p["incident"]["id"] == report_id), None)
+    old_need = before["triage"]["hospital_needed"] if before else 0
+    old_source = before["triage"]["source"] if before else "estimate"
+
+    total = body.critical + body.serious + body.minor
+    db.execute(
+        "UPDATE reports SET conf_critical=?, conf_serious=?, conf_minor=?, people=? WHERE id=?",
+        (body.critical, body.serious, body.minor, total, report_id),
+    )
+
+    new_need = body.critical + body.serious
+    diff = new_need - old_need
+    if diff < 0:
+        effect = f"{-diff} bed(s) released"
+    elif diff > 0:
+        effect = f"{diff} more bed(s) needed"
+    else:
+        effect = "no change to beds"
+    was = {"estimate": "estimated", "caller": "caller reported", "confirmed": "previously confirmed"}[old_source]
+    msg = (
+        f"[Triage confirmed on scene] {rep['tracking_id'] or '#' + str(report_id)}: "
+        f"{body.critical} critical, {body.serious} serious, {body.minor} minor — "
+        f"{new_need} need hospital ({was} {old_need}) — {effect}."
+    )
+    db.execute("INSERT INTO replan_log(created_at,message) VALUES (?,?)", (db.now(), msg))
+    res = replan(f"Triage confirmed for incident #{report_id}")
+    res["admissions"] = [msg]
+    return res
 
 
 @app.post("/api/reports/{report_id}/resolve")

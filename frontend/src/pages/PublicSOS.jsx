@@ -79,6 +79,9 @@ export default function PublicSOS({ state, staffSession, refresh, toast, theme =
   });
   const [severity, setSeverity] = useState(4);
   const [people, setPeople] = useState(5);
+  // optional caller answers; '' = not answered (sent as undefined so the AI falls back to its estimate)
+  const [callerInfo, setCallerInfo] = useState({ unconscious: '', bleeding: '', trapped: '' });
+  const answer = v => (v === '' || v == null ? undefined : Math.max(0, parseInt(v, 10) || 0));
   const [desc, setDesc] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -428,8 +431,12 @@ export default function PublicSOS({ state, staffSession, refresh, toast, theme =
         reporter_name: citizen?.name || 'Anonymous',
         reporter_phone: citizen?.phone_display || '',
         reporter_role: 'Public',
+        caller_unconscious: answer(callerInfo.unconscious),
+        caller_bleeding: answer(callerInfo.bleeding),
+        caller_trapped: answer(callerInfo.trapped),
       }, 'public');
       setDesc('');
+      setCallerInfo({ unconscious: '', bleeding: '', trapped: '' });
       setLastCreatedTrk(d.tracking_id);
       setSelectedTrk(d.tracking_id);
       toast(`SOS Auto-Dispatched! Tracking ID: ${d.tracking_id}`, 'ok');
@@ -1053,6 +1060,28 @@ export default function PublicSOS({ state, staffSession, refresh, toast, theme =
                       </button>
                     ))}
                   </div>
+                </div>
+
+                <div className="rounded-xl border border-slate-200 dark:border-white/[0.08] p-3 space-y-2">
+                  <div>
+                    <div className="text-xs font-medium text-slate-700 dark:text-slate-300">Injured people <span className="text-slate-500 font-normal">(optional — helps send the right help)</span></div>
+                    <div className="text-[10.5px] text-slate-500">Leave blank if you don't know.</div>
+                  </div>
+                  {[
+                    ['unconscious', 'How many are unconscious or not breathing?'],
+                    ['bleeding', "How many are bleeding badly or can't walk?"],
+                    ['trapped', 'How many are trapped (under debris, in a vehicle, ...)?'],
+                  ].map(([key, q]) => (
+                    <label key={key} className="flex items-center justify-between gap-3">
+                      <span className="text-[11px] text-slate-600 dark:text-slate-400">{q}</span>
+                      <input
+                        type="number" min="0" placeholder="?"
+                        value={callerInfo[key]}
+                        onChange={e => setCallerInfo(c => ({ ...c, [key]: e.target.value }))}
+                        className="w-16 rm-input px-2 py-1.5 text-xs mono text-right"
+                      />
+                    </label>
+                  ))}
                 </div>
 
                 <div>

@@ -62,7 +62,13 @@ CREATE TABLE IF NOT EXISTS reports (
     public_user_id INT DEFAULT NULL,
     status VARCHAR(30) NOT NULL DEFAULT 'approved',
     created_at VARCHAR(32) NOT NULL,
-    admitted INT NOT NULL DEFAULT 0  -- patients already delivered to hospital
+    admitted INT NOT NULL DEFAULT 0,  -- patients already delivered to hospital
+    caller_unconscious INT DEFAULT NULL,  -- caller answers on the SOS form (NULL = not answered)
+    caller_bleeding INT DEFAULT NULL,
+    caller_trapped INT DEFAULT NULL,
+    conf_critical INT DEFAULT NULL,       -- triage confirmed by the team on scene (NULL = not yet)
+    conf_serious INT DEFAULT NULL,
+    conf_minor INT DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS teams (

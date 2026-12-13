@@ -27,6 +27,12 @@ MYSQL_CFG = {
 DB_ENGINE = "sqlite"
 SEED_VERSION = "4.0"
 
+# caller answers from the SOS form + triage confirmed on scene (NULL = unknown)
+TRIAGE_COLUMNS = (
+    "caller_unconscious", "caller_bleeding", "caller_trapped",
+    "conf_critical", "conf_serious", "conf_minor",
+)
+
 
 def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -507,7 +513,8 @@ def _create_tables_mysql(conn):
             "severity INT, people INT, description TEXT, "
             "reporter_name VARCHAR(120), reporter_role VARCHAR(60), reporter_phone VARCHAR(40) DEFAULT '', "
             "public_user_id INT DEFAULT NULL, status VARCHAR(30) DEFAULT 'approved', created_at VARCHAR(32), "
-            "admitted INT DEFAULT 0)"
+            "admitted INT DEFAULT 0, "
+            + ", ".join(f"{c} INT DEFAULT NULL" for c in TRIAGE_COLUMNS) + ")"
         )
         cur.execute(
             "CREATE TABLE IF NOT EXISTS teams(id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(120), "
@@ -554,6 +561,9 @@ def init_db():
                 cur.execute("ALTER TABLE reports ADD COLUMN lon DOUBLE DEFAULT NULL AFTER lat")
             if "admitted" not in cols:
                 cur.execute("ALTER TABLE reports ADD COLUMN admitted INT DEFAULT 0")
+            for c in TRIAGE_COLUMNS:
+                if c not in cols:
+                    cur.execute(f"ALTER TABLE reports ADD COLUMN {c} INT DEFAULT NULL")
             cur.execute("SELECT COUNT(*) AS cnt FROM nodes")
             empty = cur.fetchone()["cnt"] == 0
             cur.execute("SELECT `value` FROM meta WHERE `key`='seed_version'")
@@ -596,7 +606,9 @@ def init_db():
             severity INTEGER, people INTEGER, description TEXT,
             reporter_name TEXT, reporter_role TEXT,
             reporter_phone TEXT DEFAULT '', public_user_id INTEGER DEFAULT NULL,
-            status TEXT DEFAULT 'approved', created_at TEXT, admitted INTEGER DEFAULT 0);
+            status TEXT DEFAULT 'approved', created_at TEXT, admitted INTEGER DEFAULT 0,
+            caller_unconscious INTEGER, caller_bleeding INTEGER, caller_trapped INTEGER,
+            conf_critical INTEGER, conf_serious INTEGER, conf_minor INTEGER);
         CREATE TABLE IF NOT EXISTS teams(
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, skills TEXT,
             node_id INTEGER, available INTEGER DEFAULT 1, station_name TEXT DEFAULT '',
@@ -621,6 +633,7 @@ def init_db():
         ("reporter_phone", "TEXT DEFAULT ''"),
         ("public_user_id", "INTEGER DEFAULT NULL"),
         ("admitted", "INTEGER DEFAULT 0"),
+        *[(c, "INTEGER DEFAULT NULL") for c in TRIAGE_COLUMNS],
     ]:
         if col not in rep_cols:
             conn.execute(f"ALTER TABLE reports ADD COLUMN {col} {col_def}")

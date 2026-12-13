@@ -61,6 +61,46 @@ def triage(incident_type, severity, people):
     return {"critical": critical, "serious": serious, "minor": minor, "hospital_needed": critical + serious}
 
 
+def _val(x):
+    return None if x is None else max(0, int(x))
+
+
+def incident_triage(inc):
+    """
+    Best available triage for an incident, from most to least reliable:
+      1. "confirmed" - the rescue team counted on scene (conf_critical / conf_serious / conf_minor)
+      2. "caller"    - the caller answered the SOS questions (unconscious / bleeding / trapped)
+      3. "estimate"  - typical injury rates for the incident type and severity (triage())
+    Returns the triage dict plus "source" and, when not the model, the model "estimate" for comparison.
+    """
+    model = triage(inc["incident_type"], inc["severity"], inc["people"])
+
+    conf = [_val(inc.get(k)) for k in ("conf_critical", "conf_serious", "conf_minor")]
+    if all(v is not None for v in conf):
+        c, s, m = conf
+        return {"critical": c, "serious": s, "minor": m, "hospital_needed": c + s,
+                "source": "confirmed", "estimate": model}
+
+    unconscious = _val(inc.get("caller_unconscious"))
+    bleeding = _val(inc.get("caller_bleeding"))
+    trapped = _val(inc.get("caller_trapped"))
+    if unconscious is None and bleeding is None and trapped is None:
+        return {**model, "source": "estimate"}
+
+    # Callers only see part of the scene, so their answers are a floor, not the full picture:
+    # unconscious / not breathing -> critical; bleeding badly / can't walk -> serious;
+    # trapped people are assumed to need hospital (serious) unless already counted.
+    people = max(0, int(inc["people"] or 0))
+    critical = min(people, unconscious or 0)
+    serious = min(people - critical, max(bleeding or 0, (trapped or 0) - critical))
+    # don't drop below half the model estimate: one caller can't see every casualty
+    critical = max(critical, min(people, model["critical"] // 2))
+    serious = max(serious, min(people - critical, model["serious"] // 2))
+    minor = people - critical - serious
+    return {"critical": critical, "serious": serious, "minor": minor, "hospital_needed": critical + serious,
+            "source": "caller", "estimate": model, "trapped": trapped or 0}
+
+
 def ambulance_trips(patients, to_incident_min, to_hospital_min):
     """
     How many ambulances a hospital sends and how many round trips they make.
@@ -527,7 +567,7 @@ def build_plan(nodes_list, roads, approved_reports, teams, hospitals, strategy="
         medical_only = req_skills == ["medical"]
         inc_lat = inc.get("lat")
         inc_lon = inc.get("lon")
-        tri = triage(inc["incident_type"], inc["severity"], inc["people"])
+        tri = incident_triage(inc)
         already_admitted = min(tri["hospital_needed"], int(inc.get("admitted") or 0))
         beds_needed = tri["hospital_needed"] - already_admitted
 
