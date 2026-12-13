@@ -247,11 +247,250 @@ def _attach_endpoint(route, lat, lon, is_origin=True):
     return out
 
 
+# ------------------------------------------------------------------ 3a. TEAM ALLOCATION
+# Cost of sending a team = priority weight x (travel minutes + skill penalty).
+# Weighting by priority means a minute saved on a P90 incident counts more than on a P40 one.
+NO_SKILL_PENALTY_MIN = 120      # team has none of the needed skills
+MISSING_SKILL_PENALTY_MIN = 30  # per needed skill the team lacks (a support unit may cover it)
+UNASSIGNED_PENALTY_MIN = 600    # incident left with no team at all
+UNREACHABLE = 10 ** 9
+
+
+def required_skills(sub_types):
+    req = []
+    for t_name in sub_types:
+        sk = INCIDENT_TYPES.get(t_name, {"skill": "rescue"})["skill"]
+        if sk not in req:
+            req.append(sk)
+    return req
+
+
+def _team_candidates(incidents, teams, graph, nodes):
+    """A* route from every free team to every incident (computed once, shared by both strategies)."""
+    out = {}
+    for inc in incidents:
+        medical_only = inc["req_skills"] == ["medical"]
+        cands = []
+        for t in teams:
+            if not t["available"]:
+                continue
+            route = a_star(graph, nodes, t["node_id"], inc["node_id"])
+            if not route:
+                continue
+            route = _attach_endpoint(route, inc.get("lat"), inc.get("lon"), is_origin=False)
+            skills_set = set(t_skills(t))
+            matches = sum(1 for sk in inc["req_skills"] if sk in skills_set)
+            pure_med_bonus = 0 if (medical_only and skills_set == {"medical"}) else 1
+            cands.append({"team": t, "route": route, "matches": matches, "pure_med_bonus": pure_med_bonus})
+        out[inc["id"]] = cands
+    return out
+
+
+def travel_min(route):
+    return route["cost"] / AVERAGE_SPEED_KMH * 60
+
+
+def assignment_cost(inc, cand):
+    """Priority-weighted cost (in 'weighted minutes') of sending cand's team to inc."""
+    if cand is None:
+        return inc["score"] / 100 * UNASSIGNED_PENALTY_MIN
+    missing = len(inc["req_skills"]) - cand["matches"]
+    penalty = NO_SKILL_PENALTY_MIN if cand["matches"] == 0 else missing * MISSING_SKILL_PENALTY_MIN
+    tie = 0.01 * cand["pure_med_bonus"]  # prefer dedicated EMS for medical-only calls on a tie
+    return inc["score"] / 100 * (travel_min(cand["route"]) + penalty) + tie
+
+
+def hungarian(cost):
+    """
+    Hungarian (Kuhn-Munkres) algorithm, O(n^3), for a square cost matrix.
+    Returns assign where assign[row] = column, minimising the total cost.
+    Uses row/column potentials u, v so that reduced costs cost[i][j] - u[i] - v[j] stay >= 0.
+    """
+    n = len(cost)
+    INF = float("inf")
+    u = [0.0] * (n + 1)
+    v = [0.0] * (n + 1)
+    p = [0] * (n + 1)      # p[col] = row matched to col (1-indexed, 0 = free)
+    way = [0] * (n + 1)
+    for i in range(1, n + 1):
+        p[0] = i
+        j0 = 0
+        minv = [INF] * (n + 1)
+        used = [False] * (n + 1)
+        while True:
+            used[j0] = True
+            i0, delta, j1 = p[j0], INF, 0
+            for j in range(1, n + 1):
+                if not used[j]:
+                    cur = cost[i0 - 1][j - 1] - u[i0] - v[j]
+                    if cur < minv[j]:
+                        minv[j], way[j] = cur, j0
+                    if minv[j] < delta:
+                        delta, j1 = minv[j], j
+            for j in range(n + 1):
+                if used[j]:
+                    u[p[j]] += delta
+                    v[j] -= delta
+                else:
+                    minv[j] -= delta
+            j0 = j1
+            if p[j0] == 0:
+                break
+        while True:  # augment along the alternating path
+            j1 = way[j0]
+            p[j0] = p[j1]
+            j0 = j1
+            if j0 == 0:
+                break
+    assign = [0] * n
+    for j in range(1, n + 1):
+        if p[j]:
+            assign[p[j] - 1] = j - 1
+    return assign
+
+
+def _greedy_primary(incidents, cands_by_inc):
+    """Baseline: highest priority first, each takes the best-skilled, then closest, free team."""
+    used, chosen = set(), {}
+    for inc in incidents:
+        free = [c for c in cands_by_inc[inc["id"]] if c["team"]["id"] not in used]
+        skilled = [c for c in free if c["matches"] > 0]
+        pick = None
+        if skilled:
+            best = max(c["matches"] for c in skilled)
+            pick = min((c for c in skilled if c["matches"] == best),
+                       key=lambda c: (c["route"]["cost"], c["pure_med_bonus"]))
+        elif free:
+            pick = min(free, key=lambda c: c["route"]["cost"])
+        if pick:
+            used.add(pick["team"]["id"])
+        chosen[inc["id"]] = pick
+    return chosen
+
+
+def _optimal_primary(incidents, cands_by_inc):
+    """Globally optimal: minimise the total priority-weighted cost over ALL incidents at once."""
+    team_ids = []
+    for inc in incidents:
+        for c in cands_by_inc[inc["id"]]:
+            if c["team"]["id"] not in team_ids:
+                team_ids.append(c["team"]["id"])
+    n_inc, n_team = len(incidents), len(team_ids)
+    if n_inc == 0:
+        return {}
+    # rows = incidents + one dummy row per team (team stays at base)
+    # cols = teams + one dummy "no team" column per incident
+    # so every incident can always fall back to "no team", even when no team can reach it.
+    size = n_inc + n_team
+    lookup = [{c["team"]["id"]: c for c in cands_by_inc[inc["id"]]} for inc in incidents]
+    matrix = []
+    for r in range(size):
+        row = []
+        for col in range(size):
+            if r >= n_inc:
+                row.append(0.0)  # dummy row: a team staying at base / an unused "no team" slot costs nothing
+            elif col >= n_team:
+                row.append(assignment_cost(incidents[r], None))  # incident gets no team
+            else:
+                cand = lookup[r].get(team_ids[col])
+                row.append(assignment_cost(incidents[r], cand) if cand else UNREACHABLE)
+        matrix.append(row)
+    assign = hungarian(matrix)
+    chosen = {}
+    for r, inc in enumerate(incidents):
+        col = assign[r]
+        cand = lookup[r].get(team_ids[col]) if col < n_team else None
+        chosen[inc["id"]] = cand
+    return chosen
+
+
+def _summarise(incidents, chosen):
+    total, eta_sum, unassigned, unskilled = 0.0, 0.0, 0, 0
+    for inc in incidents:
+        c = chosen.get(inc["id"])
+        total += assignment_cost(inc, c)
+        if c is None:
+            unassigned += 1
+        else:
+            eta_sum += travel_min(c["route"])
+            if c["matches"] == 0:
+                unskilled += 1
+    return {
+        "weighted_cost": round(total, 1),
+        "total_eta_min": round(eta_sum, 1),
+        "unassigned": unassigned,
+        "unskilled": unskilled,
+    }
+
+
+def allocate_teams(incidents, cands_by_inc, strategy="optimal"):
+    """
+    Choose a primary team (and an optional support team) for every incident.
+    Runs both strategies so the dashboard can show how much the optimal one saves.
+    """
+    greedy = _greedy_primary(incidents, cands_by_inc)
+    optimal = _optimal_primary(incidents, cands_by_inc)
+    g_sum, o_sum = _summarise(incidents, greedy), _summarise(incidents, optimal)
+    saved = g_sum["weighted_cost"] - o_sum["weighted_cost"]
+    report = {
+        "strategy": strategy,
+        "greedy": g_sum,
+        "optimal": o_sum,
+        "saved_weighted_min": round(max(0.0, saved), 1),
+        "saved_pct": round(max(0.0, saved) / g_sum["weighted_cost"] * 100, 1) if g_sum["weighted_cost"] else 0.0,
+        "changed_incidents": [
+            inc["id"] for inc in incidents
+            if (greedy.get(inc["id"]) or {}).get("team", {}).get("id") != (optimal.get(inc["id"]) or {}).get("team", {}).get("id")
+        ],
+    }
+    primary = optimal if strategy == "optimal" else greedy
+
+    used = {c["team"]["id"] for c in primary.values() if c}
+    by_incident = {}
+    for inc in incidents:  # highest priority first, so they get first pick of support units
+        req = inc["req_skills"]
+        medical_only = req == ["medical"]
+        c = primary.get(inc["id"])
+        entry = {"team": None, "route": None, "support_team": None, "support_route": None}
+        if c is None:
+            entry["note"] = (
+                "No team can reach this incident (all busy or roads blocked)."
+                if not cands_by_inc[inc["id"]]
+                else "All reachable teams are committed to higher-impact incidents."
+            )
+        else:
+            team = c["team"]
+            entry["team"], entry["route"] = team, c["route"]
+            how = "optimal assignment" if strategy == "optimal" else "closest available"
+            if c["matches"] == 0:
+                entry["note"] = f"No free '{req[0]}' unit available — nearest ready unit assigned."
+            elif medical_only:
+                entry["note"] = "Single medical ambulance dispatched directly to pinned scene."
+            else:
+                matched = [sk for sk in req if sk in t_skills(team)]
+                entry["note"] = f"Covers {', '.join(matched)} ({how}, {c['route']['eta_min']} min)."
+            uncovered = [sk for sk in req if sk not in t_skills(team)]
+            if uncovered and not medical_only:
+                sup = [
+                    s for s in cands_by_inc[inc["id"]]
+                    if s["team"]["id"] not in used and any(sk in t_skills(s["team"]) for sk in uncovered)
+                ]
+                if sup:
+                    s = min(sup, key=lambda s: s["route"]["cost"])
+                    used.add(s["team"]["id"])
+                    entry["support_team"], entry["support_route"] = s["team"], s["route"]
+                    entry["note"] += f" Support dispatch: {s['team']['name']} for {', '.join(uncovered)}."
+        by_incident[inc["id"]] = entry
+    return {"by_incident": by_incident, "report": report}
+
+
 # ------------------------------------------------------------------ 3. PLAN
-def build_plan(nodes_list, roads, approved_reports, teams, hospitals):
+def build_plan(nodes_list, roads, approved_reports, teams, hospitals, strategy="optimal", report=None):
     """
     Build response plan:
       - Rank incidents by priority score (supports compound multi-hazard emergencies)
+      - Assign teams with the Hungarian algorithm (strategy="optimal") or greedily by priority
+        (strategy="greedy"); pass a dict as `report` to receive the greedy-vs-optimal comparison
       - Single-ambulance dispatch when only medical assistance is needed
       - Rescue-first + ambulance staging for structural/fire/flood disasters
       - Exact pinned GPS coordinate tail routing & single-hospital capacity preference
@@ -269,20 +508,21 @@ def build_plan(nodes_list, roads, approved_reports, teams, hospitals):
             item["lon"] = node_obj["lon"] if node_obj else 74.33
         item["score"] = priority_score(r["incident_type"], r["severity"], r["people"])
         item["sub_types"] = parse_incident_types(r["incident_type"])
+        item["req_skills"] = required_skills(item["sub_types"])
         incidents.append(item)
     incidents.sort(key=lambda x: (-x["score"], x["id"]))
 
-    used_teams = set()
+    candidates_by_inc = _team_candidates(incidents, teams, graph, nodes)
+    allocation = allocate_teams(incidents, candidates_by_inc, strategy)
+    if report is not None:
+        report.update(allocation["report"])
+
     beds_left = {h["id"]: max(0, h["total_beds"] - h["occupied_beds"]) for h in hospitals}
     plan = []
 
     for rank, inc in enumerate(incidents, start=1):
         sub_types = inc["sub_types"]
-        req_skills = []
-        for t_name in sub_types:
-            sk = INCIDENT_TYPES.get(t_name, {"skill": "rescue"})["skill"]
-            if sk not in req_skills:
-                req_skills.append(sk)
+        req_skills = inc["req_skills"]
         primary_skill = req_skills[0]
         medical_only = req_skills == ["medical"]
         inc_lat = inc.get("lat")
@@ -291,52 +531,11 @@ def build_plan(nodes_list, roads, approved_reports, teams, hospitals):
         already_admitted = min(tri["hospital_needed"], int(inc.get("admitted") or 0))
         beds_needed = tri["hospital_needed"] - already_admitted
 
-        # ---- rescue / medical unit allocation
-        candidates = []
-        for t in teams:
-            if not t["available"] or t["id"] in used_teams:
-                continue
-            route = a_star(graph, nodes, t["node_id"], inc["node_id"])
-            if route:
-                route = _attach_endpoint(route, inc_lat, inc_lon, is_origin=False)
-                skills_set = set(t_skills(t))
-                matches = sum(1 for sk in req_skills if sk in skills_set)
-                # For medical-only calls, slightly prefer dedicated EMS/medical units on tie
-                pure_med_bonus = 0 if (medical_only and skills_set == {"medical"}) else 1
-                candidates.append((t, route, matches, pure_med_bonus))
-
-        skilled = [c for c in candidates if c[2] > 0]
-        team, team_route, team_note = None, None, ""
-        support_team, support_route = None, None
-
-        if skilled:
-            max_matches = max(c[2] for c in skilled)
-            best_tier = [c for c in skilled if c[2] == max_matches]
-            team, team_route, _, _ = min(best_tier, key=lambda c: (c[1]["cost"], c[3]))
-            matched_list = [sk for sk in req_skills if sk in t_skills(team)]
-            if medical_only:
-                team_note = "Single medical ambulance dispatched directly to pinned scene."
-            else:
-                team_note = f"Covers {', '.join(matched_list)} and is closest available."
-        elif candidates:
-            team, team_route, _, _ = min(candidates, key=lambda c: c[1]["cost"])
-            team_note = f"No free '{primary_skill}' unit available — nearest ready unit assigned."
-        else:
-            team_note = "No team can reach this incident (all busy or roads blocked)."
-
-        if team:
-            used_teams.add(team["id"])
-            if not medical_only:
-                uncovered = [sk for sk in req_skills if sk not in t_skills(team)]
-                if uncovered:
-                    sup_cands = [
-                        c for c in candidates
-                        if c[0]["id"] not in used_teams and any(sk in t_skills(c[0]) for sk in uncovered)
-                    ]
-                    if sup_cands:
-                        support_team, support_route, _, _ = min(sup_cands, key=lambda c: c[1]["cost"])
-                        used_teams.add(support_team["id"])
-                        team_note += f" Support dispatch: {support_team['name']} for {', '.join(uncovered)}."
+        # ---- rescue / medical unit allocation (decided above for all incidents at once)
+        chosen = allocation["by_incident"].get(inc["id"], {})
+        team, team_route = chosen.get("team"), chosen.get("route")
+        support_team, support_route = chosen.get("support_team"), chosen.get("support_route")
+        team_note = chosen.get("note", "No team can reach this incident (all busy or roads blocked).")
 
         # ---- hospital allocation (prefer 1 single hospital that covers all needed beds)
         allocated_hospitals = []

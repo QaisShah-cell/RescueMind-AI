@@ -1,0 +1,192 @@
+"""
+Tests for the RescueMind AI engine (backend/ai.py).
+Run from the project folder:  venv\\Scripts\\python -m pytest
+"""
+import itertools
+import random
+
+import pytest
+
+from backend import ai
+
+
+# ------------------------------------------------------------------ small test map
+#   1 ---2km--- 2 ---2km--- 3
+#   |                       |
+#   +---------10km----------+
+NODES = [
+    {"id": 1, "name": "North", "lat": 31.50, "lon": 74.30},
+    {"id": 2, "name": "Centre", "lat": 31.51, "lon": 74.31},
+    {"id": 3, "name": "South", "lat": 31.52, "lon": 74.32},
+]
+
+
+def road(rid, a, b, km, traffic=1.0, blocked=0):
+    return {"id": rid, "node_a": a, "node_b": b, "distance_km": km,
+            "traffic": traffic, "blocked": blocked, "name": f"R{rid}"}
+
+
+def roads(blocked_ids=()):
+    rs = [road(1, 1, 2, 2), road(2, 2, 3, 2), road(3, 1, 3, 10)]
+    for r in rs:
+        r["blocked"] = 1 if r["id"] in blocked_ids else 0
+    return rs
+
+
+def team(tid, node, skills, available=1):
+    return {"id": tid, "name": f"T{tid}", "skills": skills, "node_id": node, "available": available}
+
+
+def report(rid, node, kind="Earthquake", severity=3, people=10, admitted=0):
+    return {"id": rid, "incident_type": kind, "node_id": node, "severity": severity,
+            "people": people, "admitted": admitted}
+
+
+def hospital(hid, node, total, occupied=0):
+    return {"id": hid, "name": f"H{hid}", "node_id": node, "total_beds": total, "occupied_beds": occupied}
+
+
+def nodes_by_id():
+    return {n["id"]: n for n in NODES}
+
+
+# ------------------------------------------------------------------ 1. priority score
+def test_priority_score_matches_readme_example():
+    # Flood (20) + severity 5 (50) + 80 people (16) = 86
+    assert ai.priority_score("Flood", 5, 80) == 86.0
+
+
+def test_priority_score_caps_at_100_and_adds_compound_bonus():
+    assert ai.priority_score("Earthquake", 5, 1000) == 100.0
+    single = ai.priority_score("Fire", 2, 10)
+    compound = ai.priority_score("Fire + Flood", 2, 10)
+    assert compound == single + 5
+
+
+# ------------------------------------------------------------------ 2. A* search
+def test_a_star_finds_shortest_path():
+    route = ai.a_star(ai.build_graph(roads()), nodes_by_id(), 1, 3)
+    assert route["path"] == [1, 2, 3]          # 4 km via the centre, not the 10 km bypass
+    assert route["distance_km"] == 4
+
+
+def test_a_star_avoids_blocked_road():
+    route = ai.a_star(ai.build_graph(roads(blocked_ids={1})), nodes_by_id(), 1, 3)
+    assert route["path"] == [1, 3]
+    assert 1 not in route["road_ids"]
+
+
+def test_a_star_respects_traffic():
+    rs = roads()
+    rs[0]["traffic"] = 5.0                     # heavy jam on 1-2 makes the bypass cheaper
+    route = ai.a_star(ai.build_graph(rs), nodes_by_id(), 1, 3)
+    assert route["path"] == [1, 3]
+
+
+def test_a_star_returns_none_when_unreachable():
+    assert ai.a_star(ai.build_graph(roads(blocked_ids={1, 3})), nodes_by_id(), 1, 3) is None
+
+
+# ------------------------------------------------------------------ 3. triage
+@pytest.mark.parametrize("kind", list(ai.INCIDENT_TYPES))
+@pytest.mark.parametrize("severity", [1, 3, 5])
+@pytest.mark.parametrize("people", [0, 1, 7, 20, 250])
+def test_triage_accounts_for_every_person(kind, severity, people):
+    t = ai.triage(kind, severity, people)
+    assert t["critical"] + t["serious"] + t["minor"] == people
+    assert t["hospital_needed"] == t["critical"] + t["serious"]
+    assert min(t.values()) >= 0
+
+
+def test_triage_higher_severity_sends_more_to_hospital():
+    low = ai.triage("Earthquake", 1, 100)["hospital_needed"]
+    high = ai.triage("Earthquake", 5, 100)["hospital_needed"]
+    assert high > low
+
+
+def test_ambulance_trips_respect_capacity():
+    t = ai.ambulance_trips(9, to_incident_min=6, to_hospital_min=5)
+    assert t["ambulances"] == ai.MAX_AMBULANCES_PER_HOSPITAL
+    assert t["ambulances"] * t["trips"] * ai.AMBULANCE_CAPACITY >= 9
+    assert ai.ambulance_trips(0, 6, 5)["trips"] == 0
+
+
+# ------------------------------------------------------------------ 4. Hungarian algorithm
+def test_hungarian_matches_brute_force():
+    rng = random.Random(42)
+    for _ in range(100):
+        n = rng.randint(1, 6)
+        m = [[rng.randint(0, 50) for _ in range(n)] for _ in range(n)]
+        assign = ai.hungarian(m)
+        assert sorted(assign) == list(range(n))
+        best = min(sum(m[i][p[i]] for i in range(n)) for p in itertools.permutations(range(n)))
+        assert sum(m[i][assign[i]] for i in range(n)) == best
+
+
+def test_optimal_beats_greedy_on_classic_trap():
+    """
+    Two fire incidents, two fire teams, on one road:   D --2km-- A --1km-- B --1km-- C
+    Team 1 waits at B (close to both incidents), team 2 at D (close only to A).
+    Greedy: A (top priority) grabs team 1 (1 km), so C gets team 2 (4 km)  -> 5 km in total.
+    Optimal: A gets team 2 (2 km), C gets team 1 (1 km)                     -> 3 km in total.
+    """
+    nodes = [{"id": i, "name": n, "lat": 31.5, "lon": 74.3 + x / 100}
+             for i, n, x in [(1, "A", 0), (2, "B", 1), (3, "C", 2), (4, "D", -2)]]
+    rs = [road(1, 4, 1, 2), road(2, 1, 2, 1), road(3, 2, 3, 1)]
+    teams = [team(1, 2, "fire"), team(2, 4, "fire")]
+    reports = [report(1, 1, "Fire", 5, 50),           # P85 at A
+               report(2, 3, "Fire", 5, 40)]           # P83 at C
+    greedy_plan = ai.build_plan(nodes, rs, reports, teams, [], strategy="greedy")
+    rep = {}
+    optimal_plan = ai.build_plan(nodes, rs, reports, teams, [], strategy="optimal", report=rep)
+
+    greedy_team = {p["incident"]["id"]: p["team"]["id"] for p in greedy_plan}
+    optimal_team = {p["incident"]["id"]: p["team"]["id"] for p in optimal_plan}
+    assert greedy_team == {1: 1, 2: 2}
+    assert optimal_team == {1: 2, 2: 1}
+    assert rep["optimal"]["weighted_cost"] < rep["greedy"]["weighted_cost"]
+    assert rep["optimal"]["total_eta_min"] < rep["greedy"]["total_eta_min"]
+    assert sorted(rep["changed_incidents"]) == [1, 2]
+
+
+# ------------------------------------------------------------------ 5. full plan
+def test_team_used_only_once():
+    reports = [report(1, 1), report(2, 2), report(3, 3)]
+    teams = [team(1, 1, "rescue"), team(2, 3, "rescue")]
+    plan = ai.build_plan(NODES, roads(), reports, teams, [])
+    used = [p["team"]["id"] for p in plan if p["team"]]
+    assert len(used) == len(set(used)) == 2
+    assert sum(1 for p in plan if p["team"] is None) == 1
+
+
+def test_unavailable_team_is_never_assigned():
+    plan = ai.build_plan(NODES, roads(), [report(1, 2)], [team(1, 2, "rescue", available=0), team(2, 3, "rescue")], [])
+    assert plan[0]["team"]["id"] == 2
+
+
+def test_skilled_team_preferred_over_closer_unskilled():
+    teams = [team(1, 2, "medical"), team(2, 3, "fire")]
+    plan = ai.build_plan(NODES, roads(), [report(1, 2, "Fire", 4, 5)], teams, [])
+    assert plan[0]["team"]["id"] == 2
+
+
+def test_patients_wait_when_beds_run_out_and_are_assigned_later():
+    rep = report(1, 2, "Earthquake", 5, 20)          # 12 need hospital
+    hosps = [hospital(1, 3, total=10, occupied=6)]   # only 4 free
+    p = ai.build_plan(NODES, roads(), [rep], [team(1, 1, "rescue")], hosps)[0]
+    assert p["hospital"]["reserved"] == 4
+    assert p["waiting_for_bed"] == p["triage"]["hospital_needed"] - 4
+
+    rep["admitted"] = 4                              # first 4 delivered
+    hosps[0]["occupied_beds"] = 0                    # beds freed by discharges
+    p = ai.build_plan(NODES, roads(), [rep], [team(1, 1, "rescue")], hosps)[0]
+    assert p["waiting_for_bed"] == 0
+    assert p["hospital"]["reserved"] == p["triage"]["hospital_needed"] - 4
+
+
+def test_compare_plans_reports_reroute_after_blockage():
+    reports, teams = [report(1, 3)], [team(1, 1, "rescue")]
+    before = ai.build_plan(NODES, roads(), reports, teams, [])
+    after = ai.build_plan(NODES, roads(blocked_ids={2}), reports, teams, [])
+    msgs = ai.compare_plans(ai.plan_signature(before), after, "Road blocked")
+    assert any("route" in m for m in msgs)

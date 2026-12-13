@@ -152,13 +152,24 @@ def _safe_hospital(h: dict) -> dict:
 
 
 # ------------------------------------------------------------------ planning helpers
-def current_plan(roads_override=None):
+ALLOCATION_STRATEGIES = ("optimal", "greedy")
+
+
+def get_strategy():
+    row = db.get_meta("allocation_strategy")
+    val = row["value"] if row else "optimal"
+    return val if val in ALLOCATION_STRATEGIES else "optimal"
+
+
+def current_plan(roads_override=None, report=None):
     return ai.build_plan(
         db.query("SELECT * FROM nodes"),
         roads_override if roads_override is not None else db.query("SELECT * FROM roads"),
         db.query("SELECT * FROM reports WHERE status='approved'"),
         db.query("SELECT * FROM teams"),
         [_safe_hospital(h) for h in db.query("SELECT * FROM hospitals")],
+        strategy=get_strategy(),
+        report=report,
     )
 
 
@@ -563,7 +574,8 @@ def get_state(authorization: Optional[str] = Header(default=None)):
     for r in roads:
         r["a_name"], r["b_name"] = names.get(r["node_a"], "?"), names.get(r["node_b"], "?")
 
-    plan_full = current_plan(roads)
+    allocation_report = {}
+    plan_full = current_plan(roads, report=allocation_report)
     total_beds = sum(h["total_beds"] for h in hospitals)
     occ_beds = sum(h["occupied_beds"] for h in hospitals)
     stats = {
@@ -636,6 +648,7 @@ def get_state(authorization: Optional[str] = Header(default=None)):
         "teams": teams,
         "hospitals": hospitals,
         "plan": plan_full,
+        "allocation": allocation_report,
         "log": db.query("SELECT * FROM replan_log ORDER BY id DESC LIMIT 50"),
         "stats": stats,
         "incident_types": list(ai.INCIDENT_TYPES.keys()),
@@ -966,6 +979,21 @@ def toggle_road(road_id: int, authorization: Optional[str] = Header(default=None
     db.execute("UPDATE roads SET blocked=? WHERE id=?", (new_value, road_id))
     state = "blocked" if new_value else "reopened"
     return replan(f"{road['name']} {state}")
+
+
+class StrategyIn(BaseModel):
+    strategy: str
+
+
+@app.post("/api/allocation/strategy")
+def set_allocation_strategy(body: StrategyIn, authorization: Optional[str] = Header(default=None)):
+    """Switch team allocation between the Hungarian optimum and the greedy baseline."""
+    _require_staff(authorization)
+    if body.strategy not in ALLOCATION_STRATEGIES:
+        raise HTTPException(400, f"strategy must be one of {', '.join(ALLOCATION_STRATEGIES)}")
+    db.upsert_meta("allocation_strategy", body.strategy)
+    label = "Optimal (Hungarian)" if body.strategy == "optimal" else "Greedy"
+    return replan(f"Team allocation switched to {label}")
 
 
 @app.patch("/api/roads/{road_id}/traffic")

@@ -26,6 +26,7 @@ import {
 import TacticalMap from '../components/TacticalMap';
 import IncidentIcon from '../components/IncidentIcon';
 import TriageBar from '../components/TriageBar';
+import AllocationCard from '../components/AllocationCard';
 import AnimatedNumber from '../components/AnimatedNumber';
 import StaffLoginGate from '../components/StaffLoginGate';
 import ConfirmDialog from '../components/ConfirmDialog';
@@ -496,6 +497,7 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
             {view === 'plan' && (
               <div className="h-full overflow-y-auto p-6 grid-bg">
                 <div className="max-w-5xl mx-auto space-y-4">
+                  {sortedPlan.length > 0 && <AllocationCard allocation={state?.allocation} act={act} />}
                   {!sortedPlan.length ? (
                     <div className="rm-surface rounded-2xl p-12 text-center text-xs text-slate-500">No active incidents in the dispatch plan. Load demo or submit an SOS to see auto-dispatch.</div>
                   ) : sortedPlan.map((p, idx) => (
