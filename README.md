@@ -1,74 +1,152 @@
 # RescueMind AI
-Intelligent Disaster Response Decision Support System (AI course project)
+**Intelligent Disaster Response Decision Support System for Lahore** (AI course project)
+
+Citizens report emergencies, and the AI engine immediately decides **which incident is most urgent, which rescue team to send, which route to take, how many people need hospital, and which hospitals take them**. Whenever something changes (a road gets blocked, a team becomes unavailable, beds fill up) the whole plan is rebuilt automatically and the changes are explained.
+
+---
 
 ## How to run (Windows)
 1. Install **Python 3.9 or newer** from python.org. **Tick "Add Python to PATH"** during installation.
-2. Unzip this folder.
-3. **Double-click `run.bat`.**
-   - First time only: it installs 2 small packages (needs internet, about 1 minute).
+2. **Double-click `run.bat`.**
+   - First time only: it installs the Python packages (needs internet, about 1 minute).
    - Your browser opens automatically at http://127.0.0.1:8000
-4. To stop the project, close the black window.
+3. To stop the project, close the black window (or press Ctrl+C).
 
 Mac/Linux: run `bash run.sh`.
 
-> Internet is needed while using the project too, because the map (Leaflet + OpenStreetMap) and the styling (Tailwind CSS) are loaded from the web.
+> Internet is needed while using the project too: the map tiles (Leaflet + OpenStreetMap / Esri) are loaded from the web.
+> The React frontend is already built (`frontend/dist`), so **Node.js is not needed** to run the project.
 
-## 2-minute demo script
-1. Go to **Coordinator Dashboard** and click **Load demo reports** (3 approved, 2 pending).
-2. **Response Plan** tab: incidents are ranked by priority score. Each shows the recommended team, A* route, and hospital. Click *Show on map* to see the blue (team) and green (hospital) routes.
-3. **Reports** tab: approve the 2 pending reports - the plan updates.
-4. **Roads** tab: block a road that is on a route (or click *Simulate road blockage*). A* finds a new route; the **Replan Log** explains what changed.
-5. **Teams** tab: click *Mark unavailable* on a team that is assigned - another team is recommended.
-6. **Hospitals** tab: set occupied beds equal to total beds - another hospital is recommended.
-7. **Report Emergency** page: send a new report as a "public user", then approve it on the dashboard.
-
-## How each slide is implemented
-| Slide | Feature | Where |
+### Portals
+| Page | URL | Who uses it |
 |---|---|---|
-| 4 | Emergency Reporting System | `frontend/` (Report page + Reports tab), `/api/reports` in `backend/main.py` |
-| 5 | Incident Prioritization | `priority_score()` in `backend/ai.py` |
-| 6 | Rescue Team Allocation | `build_plan()` in `backend/ai.py` |
-| 7 | A* Pathfinding | `a_star()` in `backend/ai.py` |
-| 8 | Hospital Management | `build_plan()` + Hospitals tab |
-| 9 | Automatic Replanning | `compare_plans()` in `backend/ai.py` + `replan()` in `backend/main.py` |
-| 10 | Technology stack | see below |
+| Overview | http://127.0.0.1:8000 | Landing page, live network stats |
+| Public SOS | http://127.0.0.1:8000/public | Citizens report an emergency and track it |
+| Command Center | http://127.0.0.1:8000/coordinator | 1122 dispatchers: live map, dispatch plan, roads, teams, replan log |
+| Hospital Dashboard | http://127.0.0.1:8000/hospital | Hospital officers: incoming patients, bed capacity |
+| Management Analytics | http://127.0.0.1:8000/management | Charts and KPIs |
+| Infrastructure Admin | http://127.0.0.1:8000/admin | Add/edit hospitals, teams and roads |
+| API docs | http://127.0.0.1:8000/docs | Every API endpoint (FastAPI / Swagger) |
 
-### The AI in simple words
-- **Priority score (0-100)** = incident type weight (10-30) + severity x 10 + people affected (max 20 points).
-  Example: Flood (20) + severity 5 (50) + 80 people (16) = 86.
-- **Team allocation**: incidents are handled from highest to lowest priority. For each one, the system looks at all free teams that have the needed skill (Fire -> fire, Flood -> water, Collapse/Earthquake/Landslide -> rescue, Accident/Medical -> medical) and picks the one with the cheapest A* route. A team is used for only one incident. If no skilled team is free, the nearest free team is suggested.
-- **A\* search**: `f(n) = g(n) + h(n)`. `g` = road distance x traffic factor from the start; `h` = straight-line distance to the goal. Blocked roads are removed from the graph, so A* automatically avoids them.
-- **Hospitals**: about 30% of affected people are assumed to need a bed. The nearest hospital (by A* route) with enough free beds is chosen; beds are reserved in the plan so two incidents do not use the same beds.
-- **Automatic replanning**: after every change (road blocked/reopened, team available/unavailable, hospital beds changed, incident approved/resolved) the plan is rebuilt and compared with the old plan. Differences are shown as notifications and stored in the Replan Log.
+### Demo logins
+These are demo accounts created on first run (see `backend/database.py`). Change them before any real use.
 
-## Technology stack (and small differences from the slides)
-| Slide says | This project uses | Why |
+| Portal | Username | Password |
 |---|---|---|
-| Python + FastAPI | Python + FastAPI | same |
-| Leaflet map | Leaflet map | same |
-| Tailwind CSS | Tailwind CSS | same |
-| React | Plain HTML + JavaScript | React needs Node.js and a build step; plain JS keeps "double-click and run" simple |
-| MySQL | SQLite (file `rescuemind.db`) | SQLite needs no installation; the tables and SQL are the same style. You can say "SQLite is used for easy deployment; MySQL can replace it." |
+| Command Center (coordinator) | `coordinator` | `rescue1122` |
+| Command Center / Admin | `admin` | `admin123` |
+| Hospital Dashboard | pick the hospital | usually first word of its name + `123` (e.g. UOL Teaching Hospital → `uol123`). Exceptions: Lahore General → `lgh123`, Fatima Memorial → `fmh123`, Sir Ganga Ram → `gangaram123`, Govt Hospital Shahdara → `shahdara123` |
 
-If your teacher requires React or MySQL exactly, tell me and I can convert it.
+Public SOS users just sign up with a name and phone number.
+
+---
+
+## 3-minute demo script
+1. Open **Command Center**, sign in, and click **Load Demo**. Three emergencies are created and dispatched instantly.
+2. **Tactical Map**: watch the rescue unit drive the A\* route, then ambulances carry patients to hospital in several trips (`AMB x3 · TRIP 2/5`). Use the **5x** button to speed up.
+3. **Dispatch Plan**: every incident shows its priority, the **triage bar** (critical / serious / minor), the assigned team and the hospitals. The **Team Allocation** card at the top compares *Greedy* with *Optimal (Hungarian)* and lets you switch.
+4. Click **Simulate Blockage** (or block a road in **Road Network**): A\* finds a new route and the **Replan Log** explains what changed.
+5. **Stations & Fleet**: mark an assigned team unavailable; another team is chosen.
+6. **Major Hospitals**: fill up a hospital's beds; patients go elsewhere, or show as *waiting for a bed* until beds free up.
+7. **Public SOS**: report a new emergency as a citizen; it is auto-dispatched and can be tracked with its tracking ID.
+
+---
+
+## The AI, in simple words
+All of the AI is in [`backend/ai.py`](backend/ai.py).
+
+### 1. Incident prioritisation — `priority_score()`
+**Score (0-100)** = incident type weight (15-30) + severity × 10 + people affected (max 20 points) + 5 per extra hazard (e.g. *Earthquake + Fire*, max +10).
+Example: Flood (20) + severity 5 (50) + 80 people (16) = **86**.
+Incidents are handled from highest to lowest score.
+
+### 2. A\* pathfinding — `a_star()`
+`f(n) = g(n) + h(n)`
+- `g` = road distance × traffic factor (1 = free road, 5 = jammed) from the start.
+- `h` = straight-line (haversine) distance to the goal. Traffic factors are never below 1, so `h` never overestimates and **A\* always finds the cheapest route**.
+- Blocked roads are removed from the graph, so A\* avoids them automatically.
+
+### 3. Triage — `triage()` (START method)
+Every affected person is put into one group, so **nobody is lost**:
+| Group | Meaning | What happens |
+|---|---|---|
+| 🔴 Critical | life-threatening | hospital, urgent |
+| 🟡 Serious | needs treatment | hospital |
+| 🟢 Minor | walking wounded | treated on scene by the rescue team and released |
+
+The split depends on the incident type (a building collapse has more critical cases than a flood) and on severity (severity 1 → ×0.6, 3 → ×1.0, 5 → ×1.4).
+Example: earthquake, severity 5, 20 people → 5 critical, 7 serious, 8 minor → **12 need hospital**.
+
+### 4. Team allocation — `allocate_teams()` (Hungarian algorithm)
+Each team can go to one incident. The cost of sending a team is
+
+`cost = (priority score / 100) × (travel minutes + skill penalty)`
+
+- skill penalty = 0 if the team has every needed skill (Fire → fire, Flood → water, Collapse/Earthquake/Landslide → rescue, Accident/Medical → medical), +30 min per missing skill, +120 min if it has none of them.
+- an incident left with no team costs 600 weighted minutes.
+
+Two strategies are computed every time:
+- **Greedy (baseline):** highest priority first, each takes its best free team. Simple, but the top incident can "steal" the only team that is close to two incidents.
+- **Optimal (default):** the **Hungarian (Kuhn-Munkres) algorithm** finds the assignment with the **lowest total cost over all incidents at once**, in O(n³). Implemented from scratch in `hungarian()`.
+
+The Dispatch Plan shows both totals and how much the optimal one saves. If a team covers only some of the needed skills, a **support unit** with the missing skill is added.
+
+### 5. Hospitals and ambulances — `build_plan()`, `ambulance_trips()`
+- The nearest hospital (by A\* route there and back) with enough free beds for all critical + serious patients is chosen. If none has enough, patients are split across several hospitals.
+- Beds are reserved in the plan, so two incidents never count the same beds.
+- Each ambulance carries **2 patients**; a hospital sends up to **3 ambulances**, which make **repeat trips** if needed. The plan shows ambulances × trips and the time until everyone is delivered.
+- If there are not enough free beds anywhere, the rest are shown as **waiting for a bed**. The incident cannot be resolved while anyone is waiting. When hospitals discharge patients (every ~22 s in the simulation), the replanning assigns them automatically.
+
+### 6. Automatic replanning — `compare_plans()` + `replan()` in `backend/main.py`
+After every change (road blocked/reopened, traffic changed, team available/unavailable, beds changed, incident approved/resolved, strategy switched) the plan is rebuilt and compared with the old one. Differences are shown as notifications and stored in the **Replan Log**.
+
+### Settings you can change
+At the top of `backend/ai.py`: `AMBULANCE_CAPACITY`, `MAX_AMBULANCES_PER_HOSPITAL`, `LOADING_MIN`, `AVERAGE_SPEED_KMH`, the triage percentages (`TRIAGE_BASE`) and the allocation penalties.
+
+---
+
+## Tests
+The AI engine has **120 automated tests** in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, and the bed waiting list.
+
+```
+venv\Scripts\python -m pip install -r requirements-dev.txt
+venv\Scripts\python -m pytest
+```
+
+---
+
+## Technology stack
+| Part | Technology |
+|---|---|
+| Backend / API | Python, FastAPI, Uvicorn |
+| AI engine | Pure Python (A\*, Hungarian algorithm, triage) — no external AI libraries |
+| Frontend | React + Vite, Tailwind CSS, Leaflet map, Chart.js |
+| Database | **MySQL** if a server is running, otherwise **SQLite** (`rescuemind.db`, created automatically) |
+
+To use MySQL, set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DB` (default database `rescuemind_ai`). The schema is in `schema_mysql.sql`.
+
+To change the frontend you need Node.js: `cd frontend`, `npm install`, `npm run build` (or `npm run dev` while developing).
 
 ## Project files
 ```
-run.bat              <- double-click this
-requirements.txt     (fastapi, uvicorn)
+run.bat / run.sh        start the project
+requirements.txt        fastapi, uvicorn, pymysql, cryptography
+requirements-dev.txt    + pytest
+schema_mysql.sql        MySQL tables
 backend/
-  main.py            web API (FastAPI) + replanning
-  ai.py              priority, A*, team and hospital allocation, plan comparison
-  database.py        SQLite tables + sample data (Lahore map, teams, hospitals)
+  main.py               FastAPI web API, logins, replanning, bed turnover
+  ai.py                 priority, A*, triage, Hungarian allocation, hospitals, plan comparison
+  database.py           MySQL/SQLite layer + Lahore seed data (roads, 22 stations, 24 hospitals)
 frontend/
-  index.html         pages (Tailwind + Leaflet)
-  app.js             dashboard logic
-rescuemind.db        created automatically on first run
+  src/pages/            one page per portal (CommandCenter, PublicSOS, HospitalCommand, ...)
+  src/components/       TacticalMap, TriageBar, AllocationCard, ...
+  dist/                 built frontend served by FastAPI
+tests/test_ai.py        tests for the AI engine
 ```
 
 ## Common problems
 - **"Python was not found"**: install Python and tick *Add Python to PATH*, then run again.
 - **Install fails**: check internet and run again; if it still fails, delete the `venv` folder first.
 - **Port 8000 already in use**: close other copies of the project window.
-- **Map is blank**: no internet connection (map tiles come from OpenStreetMap).
-- **Want a fresh start**: click *Reset everything* on the dashboard, or delete `rescuemind.db`.
+- **Map is blank**: no internet connection (map tiles come from the web).
+- **Want a fresh start**: click *Reset* in the Command Center, or delete `rescuemind.db`.
