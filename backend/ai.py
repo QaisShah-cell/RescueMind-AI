@@ -294,6 +294,19 @@ NO_SKILL_PENALTY_MIN = 120      # team has none of the needed skills
 MISSING_SKILL_PENALTY_MIN = 30  # per needed skill the team lacks (a support unit may cover it)
 UNASSIGNED_PENALTY_MIN = 600    # incident left with no team at all
 UNREACHABLE = 10 ** 9
+# Plan stability: a unit already committed to an incident is only replaced when another one is
+# at least this many minutes better. Stops teams flip-flopping on every small change (e.g. each
+# road blockage) — a team that is already driving loses time if it is swapped.
+STICKY_MIN = 5
+
+
+def _sticky_cost_units():
+    """STICKY_MIN expressed in route-cost units (km x traffic), for comparing routes directly."""
+    return STICKY_MIN / 60 * AVERAGE_SPEED_KMH
+
+
+def _is_current(inc, cand, key="assigned_team_id"):
+    return cand is not None and inc.get(key) is not None and cand["team"]["id"] == inc.get(key)
 
 
 def required_skills(sub_types):
@@ -330,14 +343,18 @@ def travel_min(route):
     return route["cost"] / AVERAGE_SPEED_KMH * 60
 
 
-def assignment_cost(inc, cand):
-    """Priority-weighted cost (in 'weighted minutes') of sending cand's team to inc."""
+def assignment_cost(inc, cand, sticky=False):
+    """
+    Priority-weighted cost (in 'weighted minutes') of sending cand's team to inc.
+    With sticky=True, keeping the team already committed to inc is STICKY_MIN cheaper.
+    """
     if cand is None:
         return inc["score"] / 100 * UNASSIGNED_PENALTY_MIN
     missing = len(inc["req_skills"]) - cand["matches"]
     penalty = NO_SKILL_PENALTY_MIN if cand["matches"] == 0 else missing * MISSING_SKILL_PENALTY_MIN
     tie = 0.01 * cand["pure_med_bonus"]  # prefer dedicated EMS for medical-only calls on a tie
-    return inc["score"] / 100 * (travel_min(cand["route"]) + penalty) + tie
+    keep = STICKY_MIN if sticky and _is_current(inc, cand) else 0
+    return inc["score"] / 100 * (travel_min(cand["route"]) + penalty - keep) + tie
 
 
 def hungarian(cost):
@@ -396,12 +413,17 @@ def _greedy_primary(incidents, cands_by_inc):
         free = [c for c in cands_by_inc[inc["id"]] if c["team"]["id"] not in used]
         skilled = [c for c in free if c["matches"] > 0]
         pick = None
+        keep = _sticky_cost_units()
+
+        def eff(c):  # route cost, with the committed team made STICKY_MIN cheaper
+            return c["route"]["cost"] - (keep if _is_current(inc, c) else 0)
+
         if skilled:
             best = max(c["matches"] for c in skilled)
             pick = min((c for c in skilled if c["matches"] == best),
-                       key=lambda c: (c["route"]["cost"], c["pure_med_bonus"]))
+                       key=lambda c: (eff(c), c["pure_med_bonus"]))
         elif free:
-            pick = min(free, key=lambda c: c["route"]["cost"])
+            pick = min(free, key=eff)
         if pick:
             used.add(pick["team"]["id"])
         chosen[inc["id"]] = pick
@@ -433,7 +455,7 @@ def _optimal_primary(incidents, cands_by_inc):
                 row.append(assignment_cost(incidents[r], None))  # incident gets no team
             else:
                 cand = lookup[r].get(team_ids[col])
-                row.append(assignment_cost(incidents[r], cand) if cand else UNREACHABLE)
+                row.append(assignment_cost(incidents[r], cand, sticky=True) if cand else UNREACHABLE)
         matrix.append(row)
     assign = hungarian(matrix)
     chosen = {}
@@ -501,7 +523,10 @@ def allocate_teams(incidents, cands_by_inc, strategy="optimal"):
         else:
             team = c["team"]
             entry["team"], entry["route"] = team, c["route"]
-            how = "optimal assignment" if strategy == "optimal" else "closest available"
+            if _is_current(inc, c):
+                how = "assigned team en route"
+            else:
+                how = "optimal assignment" if strategy == "optimal" else "closest available"
             if c["matches"] == 0:
                 entry["note"] = f"No free '{req[0]}' unit available — nearest ready unit assigned."
             elif medical_only:
@@ -516,7 +541,9 @@ def allocate_teams(incidents, cands_by_inc, strategy="optimal"):
                     if s["team"]["id"] not in used and any(sk in t_skills(s["team"]) for sk in uncovered)
                 ]
                 if sup:
-                    s = min(sup, key=lambda s: s["route"]["cost"])
+                    keep = _sticky_cost_units()
+                    s = min(sup, key=lambda s: s["route"]["cost"]
+                            - (keep if _is_current(inc, s, "assigned_support_id") else 0))
                     used.add(s["team"]["id"])
                     entry["support_team"], entry["support_route"] = s["team"], s["route"]
                     entry["note"] += f" Support dispatch: {s['team']['name']} for {', '.join(uncovered)}."
@@ -604,11 +631,15 @@ def build_plan(nodes_list, roads, approved_reports, teams, hospitals, strategy="
 
                     h_candidates.append((h, to_inc_r, to_hosp_r, h_lat, h_lon))
 
-            single_fit = [c for c in h_candidates if beds_left[c[0]["id"]] >= beds_needed]
+            committed_hosp = inc.get("assigned_hospital_id")
+
+            def hosp_cost(c):  # round-trip cost; the hospital already expecting these patients is kept unless clearly worse
+                bonus = _sticky_cost_units() if committed_hosp is not None and c[0]["id"] == committed_hosp else 0
+                return c[1]["cost"] + c[2]["cost"] - bonus
+
+            single_fit =[c for c in h_candidates if beds_left[c[0]["id"]] >= beds_needed]
             if single_fit:
-                best_h, best_inc_r, best_hosp_r, best_lat, best_lon = min(
-                    single_fit, key=lambda c: c[1]["cost"] + c[2]["cost"]
-                )
+                best_h, best_inc_r, best_hosp_r, best_lat, best_lon = min(single_fit, key=hosp_cost)
                 beds_left[best_h["id"]] -= beds_needed
                 allocated_hospitals.append({
                     "id": best_h["id"],
@@ -624,7 +655,7 @@ def build_plan(nodes_list, roads, approved_reports, teams, hospitals, strategy="
                 })
                 remaining = 0
             else:
-                h_candidates.sort(key=lambda c: c[1]["cost"] + c[2]["cost"])
+                h_candidates.sort(key=hosp_cost)
                 remaining = beds_needed
                 for h, to_inc_r, to_hosp_r, h_lat, h_lon in h_candidates:
                     if remaining <= 0:

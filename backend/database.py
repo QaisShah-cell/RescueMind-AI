@@ -31,6 +31,8 @@ SEED_VERSION = "4.0"
 TRIAGE_COLUMNS = (
     "caller_unconscious", "caller_bleeding", "caller_trapped",
     "conf_critical", "conf_serious", "conf_minor",
+    # units already committed to the incident, so replanning can keep them (NULL = none yet)
+    "assigned_team_id", "assigned_support_id", "assigned_hospital_id",
 )
 
 
@@ -608,7 +610,8 @@ def init_db():
             reporter_phone TEXT DEFAULT '', public_user_id INTEGER DEFAULT NULL,
             status TEXT DEFAULT 'approved', created_at TEXT, admitted INTEGER DEFAULT 0,
             caller_unconscious INTEGER, caller_bleeding INTEGER, caller_trapped INTEGER,
-            conf_critical INTEGER, conf_serious INTEGER, conf_minor INTEGER);
+            conf_critical INTEGER, conf_serious INTEGER, conf_minor INTEGER,
+            assigned_team_id INTEGER, assigned_support_id INTEGER, assigned_hospital_id INTEGER);
         CREATE TABLE IF NOT EXISTS teams(
             id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT, skills TEXT,
             node_id INTEGER, available INTEGER DEFAULT 1, station_name TEXT DEFAULT '',

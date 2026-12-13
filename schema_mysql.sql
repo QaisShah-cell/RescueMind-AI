@@ -68,7 +68,10 @@ CREATE TABLE IF NOT EXISTS reports (
     caller_trapped INT DEFAULT NULL,
     conf_critical INT DEFAULT NULL,       -- triage confirmed by the team on scene (NULL = not yet)
     conf_serious INT DEFAULT NULL,
-    conf_minor INT DEFAULT NULL
+    conf_minor INT DEFAULT NULL,
+    assigned_team_id INT DEFAULT NULL,    -- units already committed (kept on replanning unless clearly worse)
+    assigned_support_id INT DEFAULT NULL,
+    assigned_hospital_id INT DEFAULT NULL
 );
 
 CREATE TABLE IF NOT EXISTS teams (

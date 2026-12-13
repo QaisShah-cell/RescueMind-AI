@@ -197,8 +197,23 @@ def _prune_replan_log(keep_latest: int = 160):
         pass
 
 
+def _commit_assignments(plan):
+    """Remember which units are now committed to each incident, so the next replan can keep them."""
+    for p in plan:
+        db.execute(
+            "UPDATE reports SET assigned_team_id=?, assigned_support_id=?, assigned_hospital_id=? WHERE id=?",
+            (
+                p["team"]["id"] if p.get("team") else None,
+                p["support_team"]["id"] if p.get("support_team") else None,
+                p["hospital"]["id"] if p.get("hospital") else None,
+                p["incident"]["id"],
+            ),
+        )
+
+
 def replan(reason):
     new_plan = current_plan()
+    _commit_assignments(new_plan)
     row = db.get_meta("last_plan")
     old_sig = json.loads(row["value"]) if row else {}
     messages = ai.compare_plans(old_sig, new_plan, reason)
@@ -286,11 +301,16 @@ def _can_reach_all_active(test_roads, existing_plan):
         if cur_team and teams.get(cur_team["id"], {}).get("available"):
             if not ai.a_star(graph, nodes, cur_team["node_id"], inc["node_id"]):
                 same_teams_ok = False
-        any_team = any(
-            t["available"] and ai.a_star(graph, nodes, t["node_id"], inc["node_id"])
-            for t in teams.values()
-        )
-        if not any_team:
+        # Every skill the incident needs (rescue / fire / medical) must stay reachable by some
+        # available team that has it — "any unit can get there" is not enough.
+        reachable = [
+            t for t in teams.values()
+            if t["available"] and ai.a_star(graph, nodes, t["node_id"], inc["node_id"])
+        ]
+        if not reachable:
+            return False, False
+        reachable_skills = {sk for t in reachable for sk in ai.t_skills(t)}
+        if any(sk not in reachable_skills for sk in inc.get("req_skills") or ai.required_skills(ai.parse_incident_types(inc["incident_type"]))):
             return False, False
 
         # 2. Check hospital reachability & bed sufficiency
@@ -1140,7 +1160,7 @@ def block_random_road(
     if not chosen:
         raise HTTPException(
             400,
-            "No further active route can be blocked without cutting off an alternate detour. Reopen a blocked road first.",
+            "Every remaining road on the active routes is the last way in for a needed team type (rescue / fire / medical) — blocking it would cut an incident off. Reopen a blocked road first.",
         )
 
     db.execute("UPDATE roads SET blocked=1 WHERE id=?", (chosen["id"],))

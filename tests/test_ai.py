@@ -193,6 +193,82 @@ def test_optimal_beats_greedy_on_classic_trap():
     assert sorted(rep["changed_incidents"]) == [1, 2]
 
 
+# ------------------------------------------------------------------ plan stability (sticky units)
+#   A(1) --4km-- C(3)          team 1 waits at A and is already committed to the incident at C
+#   A(1) --5km-- B(2) --0km-- C (via B: 5 km)
+#   D(4) --3.5km-- C           team 2 waits at D
+STICKY_NODES = [{"id": i, "name": n, "lat": 31.5 + y / 100, "lon": 74.3 + x / 100}
+                for i, n, x, y in [(1, "A", 0, 0), (2, "B", 2, 2), (3, "C", 3, 0), (4, "D", 5, 0)]]
+
+
+def sticky_roads(direct_blocked=False, bypass_km=5):
+    return [road(1, 1, 3, 4, blocked=1 if direct_blocked else 0),
+            road(2, 1, 2, bypass_km), road(3, 2, 3, 0.01), road(4, 4, 3, 3.5)]
+
+
+@pytest.mark.parametrize("strategy", ["optimal", "greedy"])
+def test_committed_team_is_kept_when_switch_saves_little(strategy):
+    teams = [team(1, 1, "rescue"), team(2, 4, "rescue")]
+    rep = report(1, 3, "Earthquake", 4, 0)
+    rs = sticky_roads(direct_blocked=True)        # team 1 now needs ~7.5 min, team 2 only ~5.3 min
+
+    fresh = ai.build_plan(STICKY_NODES, rs, [rep], teams, [], strategy=strategy)[0]
+    assert fresh["team"]["id"] == 2                # with no history, the closer team wins
+
+    rep["assigned_team_id"] = 1                    # but team 1 is already driving there
+    kept = ai.build_plan(STICKY_NODES, rs, [rep], teams, [], strategy=strategy)[0]
+    assert kept["team"]["id"] == 1                 # ~2 min gain is not worth a swap
+    assert "en route" in kept["team_note"]
+
+
+@pytest.mark.parametrize("strategy", ["optimal", "greedy"])
+def test_committed_team_is_replaced_when_switch_saves_a_lot(strategy):
+    teams = [team(1, 1, "rescue"), team(2, 4, "rescue")]
+    rep = report(1, 3, "Earthquake", 4, 0)
+    rep["assigned_team_id"] = 1
+    rs = sticky_roads(direct_blocked=True, bypass_km=20)   # team 1 detour ~30 min vs ~5 min
+    p = ai.build_plan(STICKY_NODES, rs, [rep], teams, [], strategy=strategy)[0]
+    assert p["team"]["id"] == 2
+
+
+def test_committed_team_is_replaced_when_unavailable():
+    teams = [team(1, 1, "rescue", available=0), team(2, 4, "rescue")]
+    rep = report(1, 3, "Earthquake", 4, 0)
+    rep["assigned_team_id"] = 1
+    p = ai.build_plan(STICKY_NODES, sticky_roads(), [rep], teams, [])[0]
+    assert p["team"]["id"] == 2
+
+
+def test_committed_hospital_is_kept_when_switch_saves_little():
+    hosps = [hospital(1, 1, total=50), hospital(2, 4, total=50)]   # H2 at D is slightly closer
+    rep = report(1, 3, "Earthquake", 4, 10)
+    fresh = ai.build_plan(STICKY_NODES, sticky_roads(), [rep], [], hosps)[0]
+    assert fresh["hospital"]["id"] == 2
+    rep["assigned_hospital_id"] = 1
+    kept = ai.build_plan(STICKY_NODES, sticky_roads(), [rep], [], hosps)[0]
+    assert kept["hospital"]["id"] == 1
+
+
+def test_repeated_blockages_do_not_make_the_team_flip_flop():
+    """Block roads one by one; once committed, the team only changes when it is cut off badly."""
+    teams = [team(1, 1, "rescue"), team(2, 4, "rescue")]
+    rep = report(1, 3, "Earthquake", 4, 0)
+    base = sticky_roads()
+    base[3]["distance_km"] = 4.5                       # team 2: 6.75 min, team 1: 6 min -> team 1 first
+    seen = []
+    for blocked in [set(), {1}, {1}, {1}]:             # blocking A-C makes team 1 7.5 min (team 2 now faster)
+        rs = [dict(r, blocked=1 if r["id"] in blocked else 0) for r in base]
+        p = ai.build_plan(STICKY_NODES, rs, [rep], teams, [])[0]
+        rep["assigned_team_id"] = p["team"]["id"]      # what replan() commits
+        seen.append(p["team"]["id"])
+    assert seen == [1, 1, 1, 1]
+
+    # without the commitment, the planner would have swapped to team 2 after the block
+    rep["assigned_team_id"] = None
+    rs = [dict(r, blocked=1 if r["id"] == 1 else 0) for r in base]
+    assert ai.build_plan(STICKY_NODES, rs, [rep], teams, [])[0]["team"]["id"] == 2
+
+
 # ------------------------------------------------------------------ 5. full plan
 def test_team_used_only_once():
     reports = [report(1, 1), report(2, 2), report(3, 3)]

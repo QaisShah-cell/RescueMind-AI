@@ -109,13 +109,17 @@ The Dispatch Plan shows both totals and how much the optimal one saves. If a tea
 ### 6. Automatic replanning — `compare_plans()` + `replan()` in `backend/main.py`
 After every change (road blocked/reopened, traffic changed, team available/unavailable, beds changed, incident approved/resolved, strategy switched) the plan is rebuilt and compared with the old one. Differences are shown as notifications and stored in the **Replan Log**.
 
+**Plan stability (no flip-flopping):** each incident remembers the team, support unit and hospital it was given. On the next replan that unit is treated as **5 minutes cheaper** (`STICKY_MIN` in `backend/ai.py`), so it is only swapped when another one is clearly better (5+ min faster), or when it becomes unavailable or cut off. Small changes no longer bounce a team that is already driving between stations.
+
+**Safe blockages:** *Simulate Blockage* only blocks a road if every active incident can still be reached by a team with each skill it needs (rescue / fire / medical) and by a hospital with free beds. If the last road in for a needed team type is left, it refuses and says why.
+
 ### Settings you can change
 At the top of `backend/ai.py`: `AMBULANCE_CAPACITY`, `MAX_AMBULANCES_PER_HOSPITAL`, `LOADING_MIN`, `AVERAGE_SPEED_KMH`, the triage percentages (`TRIAGE_BASE`) and the allocation penalties.
 
 ---
 
 ## Tests
-The AI engine has **125 automated tests** in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity; estimate vs caller vs confirmed), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, and the bed waiting list.
+The AI engine has **132 automated tests** in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity; estimate vs caller vs confirmed), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, the bed waiting list, and plan stability (a committed team/hospital is kept for small gains, but replaced when it is much slower or unavailable).
 
 ```
 venv\Scripts\python -m pip install -r requirements-dev.txt
