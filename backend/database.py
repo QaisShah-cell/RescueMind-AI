@@ -23,16 +23,21 @@ ON_VERCEL = bool(os.environ.get("VERCEL"))
 # SQLite fallback there is for a quick look only — real deployments must set the MYSQL_* variables.
 DB_PATH = "/tmp/rescuemind.db" if ON_VERCEL else os.path.join(BASE_DIR, "rescuemind.db")
 
+def _env(name, default=""):
+    """Read a setting, ignoring spaces / new lines pasted around it (e.g. into Vercel's form)."""
+    return (os.environ.get(name) or default).strip()
+
+
 MYSQL_CFG = {
-    "host": os.environ.get("MYSQL_HOST", "127.0.0.1"),
-    "port": int(os.environ.get("MYSQL_PORT", "3306")),
-    "user": os.environ.get("MYSQL_USER", "root"),
-    "password": os.environ.get("MYSQL_PASSWORD", ""),
-    "database": os.environ.get("MYSQL_DB", "rescuemind_ai"),
+    "host": _env("MYSQL_HOST", "127.0.0.1"),
+    "port": int(_env("MYSQL_PORT", "3306")),
+    "user": _env("MYSQL_USER", "root"),
+    "password": _env("MYSQL_PASSWORD"),
+    "database": _env("MYSQL_DB", "rescuemind_ai"),
 }
 # An online database was configured on purpose: if it cannot be reached, fail loudly instead of
 # silently falling back to a throw-away SQLite file (which would lose everyone's data).
-MYSQL_REQUIRED = bool(os.environ.get("MYSQL_HOST"))
+MYSQL_REQUIRED = bool(_env("MYSQL_HOST"))
 _LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
 # Online MySQL services (TiDB Cloud, Aiven, ...) only accept encrypted connections.
 # MYSQL_SSL=true/false overrides; by default SSL is used for any non-local host.
