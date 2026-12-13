@@ -34,10 +34,25 @@ These are demo accounts created on first run (see `backend/database.py`). Change
 | Portal | Username | Password |
 |---|---|---|
 | Command Center (coordinator) | `coordinator` | `rescue1122` |
-| Command Center / Admin | `admin` | `admin123` |
+| Command Center + Admin powers | `admin` | `admin123` |
 | Hospital Dashboard | pick the hospital | usually first word of its name + `123` (e.g. UOL Teaching Hospital → `uol123`). Exceptions: Lahore General → `lgh123`, Fatima Memorial → `fmh123`, Sir Ganga Ram → `gangaram123`, Govt Hospital Shahdara → `shahdara123` |
 
 Public SOS users just sign up with a name and phone number.
+
+### Security: who can do what
+| Action | Anyone | Citizen | Hospital officer | Coordinator | Admin |
+|---|:-:|:-:|:-:|:-:|:-:|
+| Send an SOS, track it with its Tracking ID | ✅ | ✅ | ✅ | ✅ | ✅ |
+| See own SOS reports | | ✅ | | | |
+| Update **own** hospital's beds | | | ✅ | ✅ (any) | ✅ (any) |
+| Dispatch work: approve/resolve, triage, roads, traffic, teams on/off, add teams | | | | ✅ | ✅ |
+| **Reset system, delete hospitals/teams, register hospitals, set hospital passwords** | | | | ❌ | ✅ |
+
+- **Passwords are hashed** (PBKDF2-SHA256 with a random salt per password). Old plain-text passwords are converted automatically on start. Hospital passwords can be *reset* by the admin but never read back.
+- **Logins expire after 8 hours** (`SESSION_HOURS` in `backend/main.py`).
+- **Wrong-password limit:** after 5 wrong tries for the same account from the same address, that login is locked for 15 minutes (`MAX_FAILED_LOGINS`, `LOCKOUT_MIN`). The same limit applies to wrong Tracking IDs.
+- **Private data on tracking:** the public tracking page only works with the secret Tracking ID (not the incident number) and shows the caller as *"Ali K."* / *"0300-•••••67"*. Tracking IDs come from a secure random generator.
+- Not done yet (future work): citizen login still has no password/OTP, no limit on how many SOS reports one person can send, and the server accepts requests from any website (CORS `*`).
 
 ---
 
@@ -119,7 +134,9 @@ At the top of `backend/ai.py`: `AMBULANCE_CAPACITY`, `MAX_AMBULANCES_PER_HOSPITA
 ---
 
 ## Tests
-The AI engine has **132 automated tests** in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity; estimate vs caller vs confirmed), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, the bed waiting list, and plan stability (a committed team/hospital is kept for small gains, but replaced when it is much slower or unavailable).
+**144 automated tests.** The AI engine has 132 in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity; estimate vs caller vs confirmed), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, the bed waiting list, and plan stability (a committed team/hospital is kept for small gains, but replaced when it is much slower or unavailable).
+
+[`tests/test_security.py`](tests/test_security.py) has 12 more, run on a throw-away database: no plain-text passwords, coordinators blocked from admin actions, admins can set but not read hospital passwords, logins expire, the wrong-password lockout, and masked caller details on tracking.
 
 ```
 venv\Scripts\python -m pip install -r requirements-dev.txt

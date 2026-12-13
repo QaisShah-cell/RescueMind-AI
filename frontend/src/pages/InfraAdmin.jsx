@@ -9,6 +9,8 @@ import { SKILLS, api } from '../utils/api';
 const safeStr = v => String(v || '');
 
 export default function InfraAdmin({ state, staffSession, act, refresh, syncAll, toast, theme = 'dark', toggleTheme = null }) {
+  // reset, deleting, registering hospitals and hospital passwords are admin-only on the server too
+  const isAdmin = staffSession?.role === 'admin';
   const [tab, setTab] = useState('teams');
   const [teamSort, setTeamSort] = useState('dispatched');
   const [hospSort, setHospSort] = useState('free_desc');
@@ -32,14 +34,11 @@ export default function InfraAdmin({ state, staffSession, act, refresh, syncAll,
   const [confirmState, setConfirmState] = useState(null);
 
   const loadCreds = useCallback(async () => {
-    if (!staffSession?.authenticated) return;
+    if (!staffSession?.authenticated || staffSession?.role !== 'admin') return;
     try {
+      // passwords are stored hashed: the admin can set a new one, but never read the old one
       const res = await api('/api/admin/hospital-credentials', 'GET', null, 'staff');
-      const list = res.hospitals || [];
-      setHospCreds(list);
-      const pwMap = {};
-      list.forEach(h => { pwMap[h.id] = h.officer_password; });
-      setPwdDraft(pwMap);
+      setHospCreds(res.hospitals || []);
     } catch { /* ignore */ }
   }, [staffSession]);
 
@@ -142,17 +141,19 @@ export default function InfraAdmin({ state, staffSession, act, refresh, syncAll,
             </div>
             <div className="flex items-center gap-2">
               <button onClick={loadDemo} className="text-xs px-3 py-1.5 bg-slate-100 dark:bg-white/[0.05] hover:bg-slate-200 dark:hover:bg-white/[0.1] border border-slate-200 dark:border-white/[0.08] text-slate-800 dark:text-slate-200 rounded-lg font-medium transition">Load Demo</button>
-              <button
-                onClick={() => setConfirmState({
-                  title: 'Factory Reset System?',
-                  message: `This deletes submitted reports and restores default ${teams.length} stations, ${hospitals.length} hospitals, and ${roads.length} corridors.`,
-                  confirmText: 'Factory Reset',
-                  onConfirm: () => act('/api/reset', 'POST', null, 'System reset', 'staff'),
-                })}
-                className="text-xs px-3 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-lg font-medium transition"
-              >
-                Factory Reset
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setConfirmState({
+                    title: 'Factory Reset System?',
+                    message: `This deletes submitted reports and restores default ${teams.length} stations, ${hospitals.length} hospitals, and ${roads.length} corridors.`,
+                    confirmText: 'Factory Reset',
+                    onConfirm: () => act('/api/reset', 'POST', null, 'System reset', 'staff'),
+                  })}
+                  className="text-xs px-3 py-1.5 bg-rose-500/15 hover:bg-rose-500/25 border border-rose-500/30 text-rose-700 dark:text-rose-300 rounded-lg font-medium transition"
+                >
+                  Factory Reset
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -206,17 +207,19 @@ export default function InfraAdmin({ state, staffSession, act, refresh, syncAll,
                         <button onClick={() => act(`/api/teams/${t.id}/toggle`, 'POST', null, '', 'staff')} className="text-xs px-3 py-1.5 bg-slate-100 dark:bg-white/[0.05] hover:bg-slate-200 dark:hover:bg-white/[0.1] text-slate-800 dark:text-slate-200 rounded-lg font-medium">
                           {t.available ? 'Mark Busy' : 'Mark Ready'}
                         </button>
-                        <button
-                          onClick={() => setConfirmState({
-                            title: `Remove ${t.name}?`,
-                            message: 'This permanently removes this rescue unit from active fleet dispatch.',
-                            confirmText: 'Remove Unit',
-                            onConfirm: () => act(`/api/teams/${t.id}`, 'DELETE', null, 'Removed', 'staff'),
-                          })}
-                          className="ml-auto text-xs px-3 py-1.5 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition"
-                        >
-                          Remove
-                        </button>
+                        {isAdmin && (
+                          <button
+                            onClick={() => setConfirmState({
+                              title: `Remove ${t.name}?`,
+                              message: 'This permanently removes this rescue unit from active fleet dispatch.',
+                              confirmText: 'Remove Unit',
+                              onConfirm: () => act(`/api/teams/${t.id}`, 'DELETE', null, 'Removed', 'staff'),
+                            })}
+                            className="ml-auto text-xs px-3 py-1.5 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 transition"
+                          >
+                            Remove
+                          </button>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -310,12 +313,19 @@ export default function InfraAdmin({ state, staffSession, act, refresh, syncAll,
                           <input type="number" min="0" max={h.total_beds} value={occDraft[h.id] ?? h.occupied_beds} onChange={e => setOccDraft({ ...occDraft, [h.id]: Number(e.target.value) })} className="rm-input px-2.5 py-1 w-20 mono" />
                           <span className="text-slate-500 mono">/ {h.total_beds}</span>
 
-                          <label className="text-slate-600 dark:text-slate-400 flex items-center gap-1 ml-2"><KeyRound className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> Officer Pwd:</label>
-                          <input
-                            value={pwdDraft[h.id] ?? h.officer_password ?? ''}
-                            onChange={e => setPwdDraft({ ...pwdDraft, [h.id]: e.target.value })}
-                            className="rm-input px-2.5 py-1 w-28 mono text-emerald-700 dark:text-emerald-300"
-                          />
+                          {isAdmin && (
+                            <>
+                              <label className="text-slate-600 dark:text-slate-400 flex items-center gap-1 ml-2"><KeyRound className="w-3 h-3 text-emerald-600 dark:text-emerald-400" /> New Officer Pwd:</label>
+                              <input
+                                type="password"
+                                autoComplete="new-password"
+                                value={pwdDraft[h.id] ?? ''}
+                                placeholder="unchanged"
+                                onChange={e => setPwdDraft({ ...pwdDraft, [h.id]: e.target.value })}
+                                className="rm-input px-2.5 py-1 w-28 mono text-emerald-700 dark:text-emerald-300"
+                              />
+                            </>
+                          )}
 
                           <button
                             onClick={async () => {
@@ -324,25 +334,28 @@ export default function InfraAdmin({ state, staffSession, act, refresh, syncAll,
                                 node_id: h.node_id,
                                 total_beds: h.total_beds,
                                 occupied_beds: Number(occDraft[h.id] ?? h.occupied_beds),
-                                officer_password: pwdDraft[h.id],
+                                officer_password: (pwdDraft[h.id] || '').trim() || undefined,
                               }, 'Hospital updated', 'staff');
+                              setPwdDraft(d => ({ ...d, [h.id]: '' }));
                               await loadCreds();
                             }}
                             className="ml-auto px-3 py-1.5 bg-slate-900 dark:bg-white text-white dark:text-slate-950 hover:opacity-90 rounded-lg font-semibold"
                           >
                             Save
                           </button>
-                          <button
-                            onClick={() => setConfirmState({
-                              title: `Remove ${h.name}?`,
-                              message: 'This removes the hospital from city-wide bed tracking and routing.',
-                              confirmText: 'Remove Hospital',
-                              onConfirm: () => act(`/api/hospitals/${h.id}`, 'DELETE', null, 'Removed', 'staff'),
-                            })}
-                            className="px-3 py-1.5 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg"
-                          >
-                            Remove
-                          </button>
+                          {isAdmin && (
+                            <button
+                              onClick={() => setConfirmState({
+                                title: `Remove ${h.name}?`,
+                                message: 'This removes the hospital from city-wide bed tracking and routing.',
+                                confirmText: 'Remove Hospital',
+                                onConfirm: () => act(`/api/hospitals/${h.id}`, 'DELETE', null, 'Removed', 'staff'),
+                              })}
+                              className="px-3 py-1.5 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 rounded-lg"
+                            >
+                              Remove
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -373,10 +386,14 @@ export default function InfraAdmin({ state, staffSession, act, refresh, syncAll,
                       </div>
                     </div>
                     <div>
-                      <label className="text-slate-600 dark:text-slate-400 block mb-1">Simple Officer Password</label>
-                      <input value={hPwd} onChange={e => setHPwd(e.target.value)} className="w-full rm-input px-3 py-2 mono" placeholder="e.g. bahria123" />
+                      <label className="text-slate-600 dark:text-slate-400 block mb-1">Officer Password</label>
+                      <input type="password" autoComplete="new-password" value={hPwd} onChange={e => setHPwd(e.target.value)} className="w-full rm-input px-3 py-2 mono" placeholder="at least 6 characters" />
                     </div>
-                    <button onClick={addHospital} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-semibold transition">Register Hospital</button>
+                    {isAdmin ? (
+                      <button onClick={addHospital} className="w-full bg-emerald-600 hover:bg-emerald-500 text-white py-2.5 rounded-xl font-semibold transition">Register Hospital</button>
+                    ) : (
+                      <p className="text-center text-slate-500 dark:text-slate-400 py-2">Only the administrator can register hospitals.</p>
+                    )}
                   </div>
                 </div>
               </div>

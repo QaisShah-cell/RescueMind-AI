@@ -1,9 +1,13 @@
 """
 database.py - Dual-engine Database Layer (MySQL primary + SQLite automatic fallback).
 """
+import base64
+import hashlib
+import hmac
 import math
 import os
 import random
+import secrets
 import sqlite3
 from datetime import datetime
 
@@ -38,6 +42,47 @@ TRIAGE_COLUMNS = (
 
 def now():
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+
+# ------------------------------------------------------------------ PASSWORD HASHING
+# Passwords are never stored as plain text: PBKDF2-HMAC-SHA256 with a random 16-byte salt per
+# password (Python standard library, no extra package). Stored as "pbkdf2$<salt>$<hash>" in
+# base64 (76 chars, fits the existing VARCHAR(80) columns).
+PWD_PREFIX = "pbkdf2$"
+PWD_ITERATIONS = 120_000
+
+
+def hash_password(plain: str) -> str:
+    salt = os.urandom(16)
+    digest = hashlib.pbkdf2_hmac("sha256", plain.encode("utf-8"), salt, PWD_ITERATIONS)
+    return PWD_PREFIX + base64.b64encode(salt).decode() + "$" + base64.b64encode(digest).decode()
+
+
+def is_hashed(stored) -> bool:
+    return isinstance(stored, str) and stored.startswith(PWD_PREFIX)
+
+
+def verify_password(plain: str, stored) -> bool:
+    if not is_hashed(stored):
+        return False
+    try:
+        _, salt_b64, hash_b64 = stored.split("$")
+        salt, expected = base64.b64decode(salt_b64), base64.b64decode(hash_b64)
+    except ValueError:
+        return False
+    digest = hashlib.pbkdf2_hmac("sha256", (plain or "").encode("utf-8"), salt, PWD_ITERATIONS)
+    return hmac.compare_digest(digest, expected)  # constant time: no timing hints
+
+
+def secure_passwords():
+    """Hash any password still stored as plain text (seed data, older databases). Safe to re-run."""
+    for u in query("SELECT id, password FROM staff_users"):
+        if not is_hashed(u["password"]):
+            execute("UPDATE staff_users SET password=? WHERE id=?", (hash_password(u["password"]), u["id"]))
+    for h in query("SELECT id, officer_password FROM hospitals"):
+        if not is_hashed(h["officer_password"]):
+            plain = h["officer_password"] or "hosp123"
+            execute("UPDATE hospitals SET officer_password=? WHERE id=?", (hash_password(plain), h["id"]))
 
 
 def normalize_phone(phone: str) -> str:
@@ -152,7 +197,7 @@ def generate_tracking_id():
     """Generate a unique, readable citizen tracking ID like RM-7K49P."""
     alphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ"
     for _ in range(30):
-        code = "RM-" + "".join(random.choice(alphabet) for _ in range(5))
+        code = "RM-" + "".join(secrets.choice(alphabet) for _ in range(5))  # unpredictable
         if not query("SELECT id FROM reports WHERE tracking_id=?", (code,), one=True):
             return code
     return f"RM-{int(datetime.now().timestamp())}"
@@ -684,6 +729,7 @@ def reset_db():
         conn.commit()
     conn.close()
     init_db()
+    secure_passwords()
 
 
 def add_demo_reports():

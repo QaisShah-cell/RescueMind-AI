@@ -45,6 +45,8 @@ const VIEW_META = {
 };
 
 export default function CommandCenter({ state, staffSession, act, refresh, syncAll, toast, theme = 'dark', toggleTheme = null }) {
+  // reset, deleting and registering hospitals are admin-only on the server too
+  const isAdmin = staffSession?.role === 'admin';
   const [view, setView] = useState('map');
   const [selectedId, setSelectedId] = useState(null);
   const [queueSort, setQueueSort] = useState('priority');
@@ -400,17 +402,19 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
               <button onClick={simulateBlockage} className="text-xs px-3 py-1.5 bg-slate-100 dark:bg-white/[0.04] hover:bg-rose-500/15 text-slate-800 dark:text-slate-200 hover:text-rose-600 dark:hover:text-rose-200 border border-slate-200 dark:border-white/[0.1] hover:border-rose-500/35 rounded-xl font-medium transition inline-flex items-center gap-1.5">
                 <span className="w-1.5 h-1.5 rounded-full bg-rose-500" /> Simulate Blockage
               </button>
-              <button
-                onClick={() => setConfirmState({
-                  title: 'Reset Platform Data?',
-                  message: `This restores all ${allTeamsList.length} stations, ${allHospitalsList.length} hospitals, ${roads.length} road corridors, and demo emergencies.`,
-                  confirmText: 'Reset System',
-                  onConfirm: () => act('/api/reset', 'POST', null, 'System reset', 'staff'),
-                })}
-                className="text-xs px-2.5 py-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-white transition"
-              >
-                Reset
-              </button>
+              {isAdmin && (
+                <button
+                  onClick={() => setConfirmState({
+                    title: 'Reset Platform Data?',
+                    message: `This restores all ${allTeamsList.length} stations, ${allHospitalsList.length} hospitals, ${roads.length} road corridors, and demo emergencies.`,
+                    confirmText: 'Reset System',
+                    onConfirm: () => act('/api/reset', 'POST', null, 'System reset', 'staff'),
+                  })}
+                  className="text-xs px-2.5 py-1.5 text-slate-500 hover:text-slate-900 dark:hover:text-white transition"
+                >
+                  Reset
+                </button>
+              )}
             </div>
           </header>
 
@@ -668,7 +672,9 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
                         <option value="occ_desc">Highest Occupancy %</option>
                         <option value="name">Name (A-Z)</option>
                       </select>
-                      <button onClick={() => setModal('hospital')} className="text-xs px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-medium">+ Register Hospital</button>
+                      {isAdmin && (
+                        <button onClick={() => setModal('hospital')} className="text-xs px-3.5 py-2 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-medium">+ Register Hospital</button>
+                      )}
                     </div>
                   </div>
                   <div className="grid md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -697,17 +703,19 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
                               <span className="mono px-2 text-slate-700 dark:text-slate-300">{h.occupied_beds} occ</span>
                               <button onClick={() => stepBed(h, 1)} className="w-7 h-7 rounded-lg bg-slate-200 dark:bg-white/[0.05] hover:bg-slate-300 dark:hover:bg-white/[0.12] text-slate-900 dark:text-white font-bold" title="Admit 1">+</button>
                             </div>
-                            <button
-                              onClick={() => setConfirmState({
-                                title: `Remove ${h.name}?`,
-                                message: 'This removes the hospital from network routing and capacity calculations.',
-                                confirmText: 'Remove Hospital',
-                                onConfirm: () => act(`/api/hospitals/${h.id}`, 'DELETE', null, 'Removed', 'staff'),
-                              })}
-                              className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
-                            >
-                              Remove
-                            </button>
+                            {isAdmin && (
+                              <button
+                                onClick={() => setConfirmState({
+                                  title: `Remove ${h.name}?`,
+                                  message: 'This removes the hospital from network routing and capacity calculations.',
+                                  confirmText: 'Remove Hospital',
+                                  onConfirm: () => act(`/api/hospitals/${h.id}`, 'DELETE', null, 'Removed', 'staff'),
+                                })}
+                                className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
+                              >
+                                Remove
+                              </button>
+                            )}
                           </div>
                         </div>
                       );
@@ -760,17 +768,19 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
                           <button onClick={() => act(`/api/teams/${t.id}/toggle`, 'POST', null, '', 'staff')} className="px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-white/[0.05] hover:bg-slate-200 dark:hover:bg-white/[0.1] text-slate-800 dark:text-slate-200 font-medium">
                             {t.available ? 'Mark Offline' : 'Mark Ready'}
                           </button>
-                          <button
-                            onClick={() => setConfirmState({
-                              title: `Remove ${t.name}?`,
-                              message: 'This removes the response unit from active fleet dispatch.',
-                              confirmText: 'Remove Unit',
-                              onConfirm: () => act(`/api/teams/${t.id}`, 'DELETE', null, 'Removed', 'staff'),
-                            })}
-                            className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
-                          >
-                            Remove
-                          </button>
+                          {isAdmin && (
+                            <button
+                              onClick={() => setConfirmState({
+                                title: `Remove ${t.name}?`,
+                                message: 'This removes the response unit from active fleet dispatch.',
+                                confirmText: 'Remove Unit',
+                                onConfirm: () => act(`/api/teams/${t.id}`, 'DELETE', null, 'Removed', 'staff'),
+                              })}
+                              className="text-slate-500 hover:text-rose-600 dark:hover:text-rose-400"
+                            >
+                              Remove
+                            </button>
+                          )}
                         </div>
                       </div>
                     ))}
@@ -969,7 +979,7 @@ export default function CommandCenter({ state, staffSession, act, refresh, syncA
                 <div><label className="text-slate-600 dark:text-slate-400 block mb-1">Total Beds</label><input type="number" min="0" value={mhTot} onChange={e => setMhTot(e.target.value)} className="w-full rm-input p-2.5 mono" /></div>
                 <div><label className="text-slate-600 dark:text-slate-400 block mb-1">Occupied Beds</label><input type="number" min="0" value={mhOcc} onChange={e => setMhOcc(e.target.value)} className="w-full rm-input p-2.5 mono" /></div>
               </div>
-              <div><label className="text-slate-600 dark:text-slate-400 block mb-1">Hospital Officer Simple Password</label><input value={mhPwd} onChange={e => setMhPwd(e.target.value)} className="w-full rm-input p-2.5" placeholder="e.g. bahria123" /></div>
+              <div><label className="text-slate-600 dark:text-slate-400 block mb-1">Hospital Officer Password</label><input type="password" autoComplete="new-password" value={mhPwd} onChange={e => setMhPwd(e.target.value)} className="w-full rm-input p-2.5" placeholder="at least 6 characters" /></div>
               <button onClick={submitNewHospital} className="w-full py-2.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl font-semibold transition">Register Hospital</button>
             </div>
           </div>

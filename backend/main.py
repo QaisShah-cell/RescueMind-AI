@@ -6,9 +6,12 @@ import json
 import os
 import random
 import secrets
+import threading
+import time
+from datetime import datetime, timedelta
 from typing import List, Optional
 
-from fastapi import FastAPI, Header, HTTPException
+from fastapi import FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
@@ -30,6 +33,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 db.init_db()
+db.secure_passwords()  # upgrade any plain-text passwords to hashes
 
 SKILLS = ["medical", "fire", "rescue", "water"]
 BED_TURNOVER_INTERVAL_SEC = 22
@@ -127,11 +131,60 @@ def _create_session(role: str, ref_id: int, display_name: str, extra: str = "") 
     return token
 
 
+# Logins expire: a stolen or forgotten token stops working after this long.
+SESSION_HOURS = 8
+
+
+def _session_expired(sess) -> bool:
+    try:
+        created = datetime.strptime(str(sess["created_at"]), "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return True
+    return datetime.now() - created > timedelta(hours=SESSION_HOURS)
+
+
 def _get_session(authorization: Optional[str]):
     token = _extract_token(authorization)
     if not token:
         return None
-    return db.query("SELECT * FROM sessions WHERE token=?", (token,), one=True)
+    sess = db.query("SELECT * FROM sessions WHERE token=?", (token,), one=True)
+    if sess and _session_expired(sess):
+        db.execute("DELETE FROM sessions WHERE token=?", (token,))
+        return None
+    return sess
+
+
+# Wrong-password limit: after MAX_FAILED_LOGINS failures for the same account from the same
+# address within LOCKOUT_MIN minutes, further tries are refused until the window passes.
+MAX_FAILED_LOGINS = 5
+LOCKOUT_MIN = 15
+_failed_logins = {}            # key -> list of failure timestamps
+_failed_lock = threading.Lock()
+
+
+def _login_key(request: Request, kind: str, account) -> str:
+    ip = request.client.host if request.client else "?"
+    return f"{kind}|{str(account).strip().lower()}|{ip}"
+
+
+def _check_not_locked(key: str):
+    cutoff = time.time() - LOCKOUT_MIN * 60
+    with _failed_lock:
+        recent = [t for t in _failed_logins.get(key, []) if t > cutoff]
+        _failed_logins[key] = recent
+        if len(recent) >= MAX_FAILED_LOGINS:
+            wait = int((recent[0] + LOCKOUT_MIN * 60 - time.time()) // 60) + 1
+            raise HTTPException(429, f"Too many wrong attempts. Try again in {wait} minute(s).")
+
+
+def _record_failure(key: str):
+    with _failed_lock:
+        _failed_logins.setdefault(key, []).append(time.time())
+
+
+def _clear_failures(key: str):
+    with _failed_lock:
+        _failed_logins.pop(key, None)
 
 
 def _require_staff(authorization: Optional[str]):
@@ -330,11 +383,15 @@ def _can_reach_all_active(test_roads, existing_plan):
 
 # ------------------------------------------------------------------ AUTH ENDPOINTS
 @app.post("/api/auth/staff/login")
-def staff_login(body: StaffLoginIn):
+def staff_login(body: StaffLoginIn, request: Request):
     uname = body.username.strip().lower()
+    key = _login_key(request, "staff", uname)
+    _check_not_locked(key)
     user = db.query("SELECT * FROM staff_users WHERE LOWER(username)=?", (uname,), one=True)
-    if not user or user["password"] != body.password:
+    if not user or not db.verify_password(body.password, user["password"]):
+        _record_failure(key)
         raise HTTPException(401, "Invalid staff username or password")
+    _clear_failures(key)
     token = _create_session(user["role"], user["id"], user["display_name"], user["username"])
     return {
         "ok": True,
@@ -349,7 +406,9 @@ def staff_login(body: StaffLoginIn):
 
 
 @app.post("/api/hospital/login")
-def hospital_login(body: HospitalLoginIn):
+def hospital_login(body: HospitalLoginIn, request: Request):
+    key = _login_key(request, "hospital", body.hospital_id or body.hospital_name or "")
+    _check_not_locked(key)
     hosp = None
     if body.hospital_id:
         hosp = db.query("SELECT * FROM hospitals WHERE id=?", (body.hospital_id,), one=True)
@@ -360,10 +419,12 @@ def hospital_login(body: HospitalLoginIn):
             one=True,
         )
     if not hosp:
+        _record_failure(key)
         raise HTTPException(404, "Hospital not found")
-    expected = hosp.get("officer_password") or "hosp123"
-    if body.password.strip() != expected:
+    if not db.verify_password(body.password.strip(), hosp.get("officer_password")):
+        _record_failure(key)
         raise HTTPException(401, "Incorrect hospital officer password")
+    _clear_failures(key)
     token = _create_session("hospital", hosp["id"], hosp["name"], str(hosp["node_id"]))
     node = db.query("SELECT name FROM nodes WHERE id=?", (hosp["node_id"],), one=True)
     safe_h = _safe_hospital(hosp)
@@ -392,15 +453,20 @@ def public_signup(body: PublicSignupIn):
 
 
 @app.post("/api/public/login")
-def public_login(body: PublicLoginIn):
+def public_login(body: PublicLoginIn, request: Request):
     norm_phone = db.normalize_phone(body.phone)
     if len(norm_phone) < 10:
         raise HTTPException(400, "Please enter a valid registered phone number")
+    key = _login_key(request, "public", norm_phone)
+    _check_not_locked(key)
     user = db.query("SELECT * FROM public_users WHERE phone=?", (norm_phone,), one=True)
     if not user:
+        _record_failure(key)
         raise HTTPException(404, "No account found for this phone number. Please sign up first.")
     if body.name and body.name.strip() and body.name.strip().lower() != user["name"].strip().lower():
+        _record_failure(key)
         raise HTTPException(401, "Name does not match the registered phone number.")
+    _clear_failures(key)
     token = _create_session("public", user["id"], user["name"], norm_phone)
     return {"ok": True, "token": token, "user": user}
 
@@ -449,22 +515,45 @@ def public_me(authorization: Optional[str] = Header(default=None)):
     return {"user": user, "reports": my_reports}
 
 
+def _mask_phone(phone: str) -> str:
+    """0300-1234567 -> 0300-•••••67 (enough for the caller to recognise, useless to others)."""
+    digits = [c for c in (phone or "") if c.isdigit()]
+    if len(digits) < 6:
+        return "•••"
+    return "".join(digits[:4]) + "-" + "•" * (len(digits) - 6) + "".join(digits[-2:])
+
+
+def _mask_name(name: str) -> str:
+    """'Hamza Shahzad' -> 'Hamza S.'"""
+    parts = (name or "").split()
+    if not parts:
+        return "Anonymous"
+    return parts[0] + (f" {parts[-1][0]}." if len(parts) > 1 else "")
+
+
 @app.get("/api/public/track/{tracking_id}")
-def public_track_incident(tracking_id: str):
+def public_track_incident(tracking_id: str, request: Request):
+    # Only the secret tracking ID works (no lookup by plain incident number, which anyone could
+    # count through), and wrong guesses count towards the same lockout as wrong passwords.
     key = tracking_id.strip().lstrip("#").upper()
     if not key:
         raise HTTPException(400, "Enter a valid Tracking ID")
+    lock_key = _login_key(request, "track", "")
+    _check_not_locked(lock_key)
 
     rep = db.query("SELECT * FROM reports WHERE UPPER(tracking_id)=?", (key,), one=True)
-    if not rep and key.isdigit():
-        rep = db.query("SELECT * FROM reports WHERE id=?", (int(key),), one=True)
     if not rep:
+        _record_failure(lock_key)
         raise HTTPException(404, f"No incident found for Tracking ID '{tracking_id}'")
 
     nodes = db.query("SELECT * FROM nodes")
     node_map = {n["id"]: n for n in nodes}
     names = {n["id"]: n["name"] for n in nodes}
     rep_out = dict(rep)
+    # Public page: never expose the caller's full name, phone number or account id
+    rep_out["reporter_name"] = _mask_name(rep.get("reporter_name"))
+    rep_out["reporter_phone"] = _mask_phone(rep.get("reporter_phone"))
+    rep_out.pop("public_user_id", None)
     rep_out["location"] = names.get(rep["node_id"], "?")
     if rep_out.get("lat") is None or rep_out.get("lon") is None:
         n = node_map.get(rep["node_id"])
@@ -943,7 +1032,7 @@ def toggle_team(team_id: int, authorization: Optional[str] = Header(default=None
 
 @app.delete("/api/teams/{team_id}")
 def delete_team(team_id: int, authorization: Optional[str] = Header(default=None)):
-    _require_staff(authorization)
+    _require_admin(authorization)
     team = db.query("SELECT * FROM teams WHERE id=?", (team_id,), one=True)
     if not team:
         raise HTTPException(404, "Team not found")
@@ -954,8 +1043,9 @@ def delete_team(team_id: int, authorization: Optional[str] = Header(default=None
 # ------------------------------------------------------------------ HOSPITALS
 @app.get("/api/admin/hospital-credentials")
 def get_hospital_credentials(authorization: Optional[str] = Header(default=None)):
-    _require_staff(authorization)
-    rows = db.query("SELECT id, name, node_id, total_beds, occupied_beds, officer_password FROM hospitals ORDER BY name")
+    """Admin only. Passwords are hashed, so they can be reset here but never read back."""
+    _require_admin(authorization)
+    rows = db.query("SELECT id, name, node_id, total_beds, occupied_beds FROM hospitals ORDER BY name")
     nodes = {n["id"]: n["name"] for n in db.query("SELECT id, name FROM nodes")}
     for r in rows:
         r["location"] = nodes.get(r["node_id"], "?")
@@ -964,7 +1054,7 @@ def get_hospital_credentials(authorization: Optional[str] = Header(default=None)
 
 @app.post("/api/hospitals")
 def add_hospital(h: HospitalIn, authorization: Optional[str] = Header(default=None)):
-    _require_staff(authorization)
+    _require_admin(authorization)  # creates a hospital login account
     node = db.query("SELECT * FROM nodes WHERE id=?", (h.node_id,), one=True)
     if not node:
         raise HTTPException(400, "Unknown location")
@@ -972,7 +1062,10 @@ def add_hospital(h: HospitalIn, authorization: Optional[str] = Header(default=No
         raise HTTPException(400, "Occupied beds cannot be more than total beds")
     h_lat = h.lat if h.lat is not None else node["lat"]
     h_lon = h.lon if h.lon is not None else node["lon"]
-    pwd = (h.officer_password or "").strip() or (h.name.strip().split()[0].lower() + "123")
+    pwd = (h.officer_password or "").strip()
+    if len(pwd) < 6:
+        raise HTTPException(400, "Set a hospital officer password of at least 6 characters")
+    pwd = db.hash_password(pwd)
     db.execute(
         "INSERT INTO hospitals(name,node_id,total_beds,occupied_beds,lat,lon,officer_password) VALUES (?,?,?,?,?,?,?)",
         (h.name.strip(), h.node_id, h.total_beds, h.occupied_beds, h_lat, h_lon, pwd),
@@ -1006,9 +1099,13 @@ def update_hospital(
 
     h_lat = h.lat if h.lat is not None else (old.get("lat") if old.get("lat") is not None else node["lat"])
     h_lon = h.lon if h.lon is not None else (old.get("lon") if old.get("lon") is not None else node["lon"])
-    new_pwd = old.get("officer_password") or "hosp123"
-    if sess["role"] in ("admin", "coordinator") and h.officer_password and h.officer_password.strip():
-        new_pwd = h.officer_password.strip()
+    new_pwd = old.get("officer_password")
+    if h.officer_password and h.officer_password.strip():
+        if sess["role"] != "admin":
+            raise HTTPException(403, "Only the administrator can change hospital passwords")
+        if len(h.officer_password.strip()) < 6:
+            raise HTTPException(400, "Hospital password must be at least 6 characters")
+        new_pwd = db.hash_password(h.officer_password.strip())
 
     db.execute(
         "UPDATE hospitals SET name=?, node_id=?, total_beds=?, occupied_beds=?, lat=?, lon=?, officer_password=? WHERE id=?",
@@ -1023,7 +1120,7 @@ def update_hospital(
 
 @app.delete("/api/hospitals/{hospital_id}")
 def delete_hospital(hospital_id: int, authorization: Optional[str] = Header(default=None)):
-    _require_staff(authorization)
+    _require_admin(authorization)
     old = db.query("SELECT * FROM hospitals WHERE id=?", (hospital_id,), one=True)
     if not old:
         raise HTTPException(404, "Hospital not found")
@@ -1194,7 +1291,7 @@ def trigger_bed_turnover(authorization: Optional[str] = Header(default=None)):
 
 @app.post("/api/reset")
 def reset_all(authorization: Optional[str] = Header(default=None)):
-    sess = _require_staff(authorization)
+    sess = _require_admin(authorization)
     db.reset_db()
     # Keep the resetting officer's active session valid so the UI stays signed in cleanly
     db.execute(
