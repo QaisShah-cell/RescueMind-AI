@@ -119,7 +119,7 @@ The Dispatch Plan shows both totals and how much the optimal one saves. If a tea
 - The nearest hospital (by A\* route there and back) with enough free beds for all critical + serious patients is chosen. If none has enough, patients are split across several hospitals.
 - Beds are reserved in the plan, so two incidents never count the same beds.
 - Each ambulance carries **2 patients**; a hospital sends up to **3 ambulances**, which make **repeat trips** if needed. The plan shows ambulances × trips and the time until everyone is delivered.
-- If there are not enough free beds anywhere, the rest are shown as **waiting for a bed**. The incident cannot be resolved while anyone is waiting. When hospitals discharge patients (every ~22 s in the simulation), the replanning assigns them automatically.
+- If there are not enough free beds anywhere, the rest are shown as **waiting for a bed**. The incident cannot be resolved while anyone is waiting. When hospitals discharge patients (every ~22 s while a page is open), the replanning assigns them automatically.
 
 ### 6. Automatic replanning — `compare_plans()` + `replan()` in `backend/main.py`
 After every change (road blocked/reopened, traffic changed, team available/unavailable, beds changed, incident approved/resolved, strategy switched) the plan is rebuilt and compared with the old one. Differences are shown as notifications and stored in the **Replan Log**.
@@ -134,9 +134,9 @@ At the top of `backend/ai.py`: `AMBULANCE_CAPACITY`, `MAX_AMBULANCES_PER_HOSPITA
 ---
 
 ## Tests
-**144 automated tests.** The AI engine has 132 in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity; estimate vs caller vs confirmed), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, the bed waiting list, and plan stability (a committed team/hospital is kept for small gains, but replaced when it is much slower or unavailable).
+**147 automated tests.** The AI engine has 132 in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity; estimate vs caller vs confirmed), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, the bed waiting list, and plan stability (a committed team/hospital is kept for small gains, but replaced when it is much slower or unavailable).
 
-[`tests/test_security.py`](tests/test_security.py) has 12 more, run on a throw-away database: no plain-text passwords, coordinators blocked from admin actions, admins can set but not read hospital passwords, logins expire, the wrong-password lockout, and masked caller details on tracking.
+[`tests/test_security.py`](tests/test_security.py) has 15 more, run on a throw-away database: no plain-text passwords, coordinators blocked from admin actions, admins can set but not read hospital passwords, logins expire, the wrong-password lockout, masked caller details on tracking, and the Vercel-safe parts (lockout stored in the database, one bed-turnover round per interval).
 
 ```
 venv\Scripts\python -m pip install -r requirements-dev.txt
@@ -153,7 +153,19 @@ venv\Scripts\python -m pytest
 | Frontend | React + Vite, Tailwind CSS, Leaflet map, Chart.js |
 | Database | **MySQL** if a server is running, otherwise **SQLite** (`rescuemind.db`, created automatically) |
 
-To use MySQL, set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DB` (default database `rescuemind_ai`). The schema is in `schema_mysql.sql`.
+To use MySQL, set `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD` and `MYSQL_DB` (default database `rescuemind_ai`). The schema is in `schema_mysql.sql`, but the tables and demo data are created automatically on first start. Online hosts use an encrypted (SSL, certificate-checked) connection automatically (`MYSQL_SSL=false` turns it off). When `MYSQL_HOST` is set and the database cannot be reached, the app stops with a clear error instead of quietly using SQLite.
+
+---
+
+## Deploy online (Vercel + TiDB Cloud)
+Vercel runs the API as serverless functions that sleep between requests, so data must live in an **online MySQL database** (SQLite on Vercel is wiped constantly).
+
+1. **Database:** create a free *Serverless/Starter* cluster on [TiDB Cloud](https://tidbcloud.com) in **Singapore** → *Connect* → *General* → generate a password. Note host, port (4000), user and password.
+2. **Vercel:** sign in at [vercel.com](https://vercel.com) with GitHub → *Add New → Project* → import this repository. Leave the build settings as they are (`vercel.json` handles them).
+3. **Environment variables** (Project → Settings → Environment Variables): `MYSQL_HOST`, `MYSQL_PORT`, `MYSQL_USER`, `MYSQL_PASSWORD`, `MYSQL_DB` = `rescuemind_ai`. Then *Deploy* (or *Redeploy* if you added them afterwards).
+4. Open `https://<your-project>.vercel.app/api/health`: it must say `"db_engine":"mysql"`.
+
+How it fits together: `vercel.json` serves the prebuilt website (`frontend/dist`) from Vercel's CDN and sends `/api/...` to [`api/index.py`](api/index.py), which loads the FastAPI app. The function runs in Singapore (`sin1`), next to the database. Bed turnover runs on request instead of in a background loop, and the wrong-password counter is stored in the database, so both work across Vercel's server copies.
 
 To change the frontend you need Node.js: `cd frontend`, `npm install`, `npm run build` (or `npm run dev` while developing).
 
@@ -165,6 +177,8 @@ requirements-dev.txt    + pytest
 schema_mysql.sql        MySQL tables
 backend/
   main.py               FastAPI web API, logins, replanning, bed turnover
+api/index.py            Vercel entry point (loads backend.main)
+vercel.json             Vercel settings: CDN for the website, Python function for /api, region sin1
   ai.py                 priority, A*, triage, Hungarian allocation, hospitals, plan comparison
   database.py           MySQL/SQLite layer + Lahore seed data (roads, 22 stations, 24 hospitals)
 frontend/

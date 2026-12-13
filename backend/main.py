@@ -1,12 +1,10 @@
 """
 main.py - FastAPI backend of RescueMind AI.
 """
-import asyncio
 import json
 import os
 import random
 import secrets
-import threading
 import time
 from datetime import datetime, timedelta
 from typing import List, Optional
@@ -156,35 +154,41 @@ def _get_session(authorization: Optional[str]):
 
 # Wrong-password limit: after MAX_FAILED_LOGINS failures for the same account from the same
 # address within LOCKOUT_MIN minutes, further tries are refused until the window passes.
+# Failures are stored in the database (table login_failures), not in memory, so the limit also
+# holds when several server copies run at once (e.g. on Vercel) or after a restart.
 MAX_FAILED_LOGINS = 5
 LOCKOUT_MIN = 15
-_failed_logins = {}            # key -> list of failure timestamps
-_failed_lock = threading.Lock()
+
+
+def _client_ip(request: Request) -> str:
+    # Behind Vercel's proxy the real visitor is in X-Forwarded-For (Vercel sets it itself, so it
+    # cannot be faked there). Locally the header is ignored: anyone could send a fake one.
+    if db.ON_VERCEL:
+        fwd = request.headers.get("x-forwarded-for", "")
+        if fwd.strip():
+            return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "?"
 
 
 def _login_key(request: Request, kind: str, account) -> str:
-    ip = request.client.host if request.client else "?"
-    return f"{kind}|{str(account).strip().lower()}|{ip}"
+    return f"{kind}|{str(account).strip().lower()}|{_client_ip(request)}"[:190]
 
 
 def _check_not_locked(key: str):
     cutoff = time.time() - LOCKOUT_MIN * 60
-    with _failed_lock:
-        recent = [t for t in _failed_logins.get(key, []) if t > cutoff]
-        _failed_logins[key] = recent
-        if len(recent) >= MAX_FAILED_LOGINS:
-            wait = int((recent[0] + LOCKOUT_MIN * 60 - time.time()) // 60) + 1
-            raise HTTPException(429, f"Too many wrong attempts. Try again in {wait} minute(s).")
+    db.execute("DELETE FROM login_failures WHERE lkey=? AND ts<=?", (key, cutoff))  # tidy old ones
+    recent = db.query("SELECT ts FROM login_failures WHERE lkey=? ORDER BY ts", (key,))
+    if len(recent) >= MAX_FAILED_LOGINS:
+        wait = int((float(recent[0]["ts"]) + LOCKOUT_MIN * 60 - time.time()) // 60) + 1
+        raise HTTPException(429, f"Too many wrong attempts. Try again in {wait} minute(s).")
 
 
 def _record_failure(key: str):
-    with _failed_lock:
-        _failed_logins.setdefault(key, []).append(time.time())
+    db.execute("INSERT INTO login_failures(lkey, ts) VALUES (?, ?)", (key, time.time()))
 
 
 def _clear_failures(key: str):
-    with _failed_lock:
-        _failed_logins.pop(key, None)
+    db.execute("DELETE FROM login_failures WHERE lkey=?", (key,))
 
 
 def _require_staff(authorization: Optional[str]):
@@ -316,19 +320,33 @@ def _run_bed_turnover_tick():
     return freed_events
 
 
-async def _hospital_bed_turnover_loop():
-    while True:
-        await asyncio.sleep(BED_TURNOVER_INTERVAL_SEC)
-        try:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(None, _run_bed_turnover_tick)
-        except Exception:
-            pass
+TURNOVER_META_KEY = "last_bed_turnover"
+MAX_CATCHUP_TICKS = 3   # after a long quiet gap, discharge at most this many rounds at once
 
 
-@app.on_event("startup")
-async def _start_background_workers():
-    asyncio.create_task(_hospital_bed_turnover_loop())
+def _maybe_bed_turnover():
+    """
+    Bed turnover "on request" instead of a background loop: serverless hosts such as Vercel
+    freeze the server between requests, so a loop would never run. Every page polls /api/state,
+    so each poll checks whether BED_TURNOVER_INTERVAL_SEC has passed; claim_meta() makes sure
+    only one request (or server copy) runs each round.
+    """
+    try:
+        now_ts = time.time()
+        row = db.get_meta(TURNOVER_META_KEY)
+        last_raw = row.get("value") if row else None
+        if last_raw is None:
+            db.upsert_meta(TURNOVER_META_KEY, f"{now_ts:.3f}")
+            return
+        elapsed = now_ts - float(last_raw)
+        if elapsed < BED_TURNOVER_INTERVAL_SEC:
+            return
+        if not db.claim_meta(TURNOVER_META_KEY, last_raw, f"{now_ts:.3f}"):
+            return  # another request already took this round
+        for _ in range(min(MAX_CATCHUP_TICKS, int(elapsed // BED_TURNOVER_INTERVAL_SEC))):
+            _run_bed_turnover_tick()
+    except Exception:
+        pass  # turnover is a background nicety: never break the page that triggered it
 
 
 def node_exists(node_id):
@@ -618,6 +636,7 @@ def hospital_my_dashboard(
     hospital_id: Optional[int] = None,
     authorization: Optional[str] = Header(default=None),
 ):
+    _maybe_bed_turnover()  # the hospital portal polls this instead of /api/state
     sess = _get_session(authorization)
     if not sess:
         raise HTTPException(401, "Hospital officer sign-in required")
@@ -672,6 +691,7 @@ def hospital_my_dashboard(
 # ------------------------------------------------------------------ STATE API
 @app.get("/api/state")
 def get_state(authorization: Optional[str] = Header(default=None)):
+    _maybe_bed_turnover()
     sess = _get_session(authorization)
     is_staff = bool(sess and sess["role"] in ("admin", "coordinator"))
 

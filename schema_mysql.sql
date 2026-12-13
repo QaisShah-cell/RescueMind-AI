@@ -106,3 +106,11 @@ CREATE TABLE IF NOT EXISTS meta (
     `key` VARCHAR(100) PRIMARY KEY,
     `value` LONGTEXT
 );
+
+-- wrong-password / wrong-tracking-ID attempts (shared by every server copy)
+CREATE TABLE IF NOT EXISTS login_failures (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    lkey VARCHAR(190) NOT NULL,
+    ts DOUBLE NOT NULL,
+    INDEX idx_lkey (lkey)
+);

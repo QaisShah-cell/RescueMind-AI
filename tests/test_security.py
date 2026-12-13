@@ -27,7 +27,7 @@ def app(tmp_path_factory):
 
 @pytest.fixture(autouse=True)
 def clear_lockouts(app):
-    app[0]._failed_logins.clear()
+    app[1].execute("DELETE FROM login_failures")
 
 
 def req(ip="10.0.0.1"):
@@ -177,3 +177,41 @@ def test_masking_helpers(app):
     assert main._mask_phone("") == "•••"
     assert main._mask_name("Hamza") == "Hamza"
     assert main._mask_name("") == "Anonymous"
+
+
+# ------------------------------------------------------------------ 6. serverless-safe (Vercel)
+def test_lockout_is_stored_in_the_database(app):
+    """Wrong tries live in the DB, so another server copy (or a restart) still sees them."""
+    main, db = app
+    for _ in range(main.MAX_FAILED_LOGINS):
+        status_of(login, main, "admin", "guess", "9.9.9.9")
+    rows = db.query("SELECT lkey FROM login_failures")
+    assert len(rows) == main.MAX_FAILED_LOGINS and all("9.9.9.9" in r["lkey"] for r in rows)
+    assert status_of(login, main, "admin", "admin123", "9.9.9.9") == 429
+
+
+def test_only_one_request_claims_a_turnover_round(app):
+    _, db = app
+    db.upsert_meta("claim_test", "100")
+    assert db.claim_meta("claim_test", "100", "200") is True
+    assert db.claim_meta("claim_test", "100", "300") is False    # the second copy loses
+    assert db.get_meta("claim_test")["value"] == "200"
+
+
+def test_bed_turnover_runs_on_request_only_after_the_interval(app, monkeypatch):
+    main, db = app
+    ticks = []
+    monkeypatch.setattr(main, "_run_bed_turnover_tick", lambda: ticks.append(1))
+    now = 1_000_000.0
+    monkeypatch.setattr(main.time, "time", lambda: now)
+    db.upsert_meta(main.TURNOVER_META_KEY, f"{now - 5:.3f}")          # only 5 s ago
+    main._maybe_bed_turnover()
+    assert ticks == []
+    db.upsert_meta(main.TURNOVER_META_KEY, f"{now - main.BED_TURNOVER_INTERVAL_SEC - 1:.3f}")
+    main._maybe_bed_turnover()
+    assert ticks == [1]
+    main._maybe_bed_turnover()                                        # same moment: already done
+    assert ticks == [1]
+    db.upsert_meta(main.TURNOVER_META_KEY, f"{now - 3600:.3f}")       # an hour asleep
+    main._maybe_bed_turnover()
+    assert len(ticks) == 1 + main.MAX_CATCHUP_TICKS                   # catch-up is capped

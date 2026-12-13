@@ -18,7 +18,10 @@ except ImportError:
     pymysql = None
 
 BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-DB_PATH = os.path.join(BASE_DIR, "rescuemind.db")
+ON_VERCEL = bool(os.environ.get("VERCEL"))
+# On Vercel the project folder is read-only and only /tmp is writable (and wiped often), so the
+# SQLite fallback there is for a quick look only — real deployments must set the MYSQL_* variables.
+DB_PATH = "/tmp/rescuemind.db" if ON_VERCEL else os.path.join(BASE_DIR, "rescuemind.db")
 
 MYSQL_CFG = {
     "host": os.environ.get("MYSQL_HOST", "127.0.0.1"),
@@ -27,6 +30,24 @@ MYSQL_CFG = {
     "password": os.environ.get("MYSQL_PASSWORD", ""),
     "database": os.environ.get("MYSQL_DB", "rescuemind_ai"),
 }
+# An online database was configured on purpose: if it cannot be reached, fail loudly instead of
+# silently falling back to a throw-away SQLite file (which would lose everyone's data).
+MYSQL_REQUIRED = bool(os.environ.get("MYSQL_HOST"))
+_LOCAL_HOSTS = ("127.0.0.1", "localhost", "::1")
+# Online MySQL services (TiDB Cloud, Aiven, ...) only accept encrypted connections.
+# MYSQL_SSL=true/false overrides; by default SSL is used for any non-local host.
+_ssl_env = os.environ.get("MYSQL_SSL", "").strip().lower()
+MYSQL_SSL = (_ssl_env in ("1", "true", "yes")) if _ssl_env else MYSQL_CFG["host"] not in _LOCAL_HOSTS
+
+
+def _mysql_ssl_context():
+    """Verified TLS (certificate + hostname checked), using certifi's CA list when available."""
+    import ssl
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
 
 DB_ENGINE = "sqlite"
 SEED_VERSION = "4.0"
@@ -105,8 +126,11 @@ def _try_mysql_connect(with_db=True):
         password=MYSQL_CFG["password"],
         charset="utf8mb4",
         cursorclass=pymysql.cursors.DictCursor,
-        connect_timeout=1,
+        # local MySQL answers at once; an online one needs time for the encrypted handshake
+        connect_timeout=1 if MYSQL_CFG["host"] in _LOCAL_HOSTS else 10,
     )
+    if MYSQL_SSL:
+        kw["ssl"] = _mysql_ssl_context()
     if with_db:
         kw["database"] = MYSQL_CFG["database"]
     return pymysql.connect(**kw)
@@ -167,6 +191,27 @@ def upsert_meta(key, value):
         )
     else:
         execute("INSERT OR REPLACE INTO meta(key, value) VALUES (?, ?)", (key, value))
+
+
+def claim_meta(key, old_value, new_value) -> bool:
+    """Set meta[key] to new_value only if it still equals old_value. True if this call won.
+    Lets many server copies (e.g. Vercel) agree that only one of them runs a periodic job."""
+    k = "`key`" if DB_ENGINE == "mysql" else "key"
+    v = "`value`" if DB_ENGINE == "mysql" else "value"
+    conn = get_conn()
+    try:
+        if DB_ENGINE == "mysql":
+            with conn.cursor() as cur:
+                changed = cur.execute(_adapt_sql(f"UPDATE meta SET {v}=? WHERE {k}=? AND {v}=?"),
+                                      (new_value, key, old_value))
+            conn.commit()
+        else:
+            changed = conn.execute(f"UPDATE meta SET {v}=? WHERE {k}=? AND {v}=?",
+                                   (new_value, key, old_value)).rowcount
+            conn.commit()
+    finally:
+        conn.close()
+    return changed == 1
 
 
 def get_meta(key):
@@ -577,6 +622,11 @@ def _create_tables_mysql(conn):
             "CREATE TABLE IF NOT EXISTS replan_log(id INT AUTO_INCREMENT PRIMARY KEY, created_at VARCHAR(32), message TEXT)"
         )
         cur.execute("CREATE TABLE IF NOT EXISTS meta(`key` VARCHAR(100) PRIMARY KEY, `value` LONGTEXT)")
+        # wrong-password / wrong-tracking-ID attempts, shared by every server copy
+        cur.execute(
+            "CREATE TABLE IF NOT EXISTS login_failures(id INT AUTO_INCREMENT PRIMARY KEY, "
+            "lkey VARCHAR(190) NOT NULL, ts DOUBLE NOT NULL, INDEX idx_lkey (lkey))"
+        )
     conn.commit()
 
 
@@ -593,7 +643,13 @@ def init_db():
             mconn.commit()
             mconn.close()
             DB_ENGINE = "mysql"
-    except Exception:
+    except Exception as exc:
+        if MYSQL_REQUIRED:
+            raise RuntimeError(
+                f"Cannot connect to the MySQL database at {MYSQL_CFG['host']}:{MYSQL_CFG['port']} "
+                f"as '{MYSQL_CFG['user']}' ({exc}). Check MYSQL_HOST / MYSQL_PORT / MYSQL_USER / "
+                "MYSQL_PASSWORD / MYSQL_DB."
+            ) from exc
         DB_ENGINE = "sqlite"
 
     if DB_ENGINE == "mysql":
@@ -668,6 +724,9 @@ def init_db():
         CREATE TABLE IF NOT EXISTS replan_log(
             id INTEGER PRIMARY KEY AUTOINCREMENT, created_at TEXT, message TEXT);
         CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
+        CREATE TABLE IF NOT EXISTS login_failures(
+            id INTEGER PRIMARY KEY AUTOINCREMENT, lkey TEXT NOT NULL, ts REAL NOT NULL);
+        CREATE INDEX IF NOT EXISTS idx_login_failures_lkey ON login_failures(lkey);
         """
     )
     conn.commit()
