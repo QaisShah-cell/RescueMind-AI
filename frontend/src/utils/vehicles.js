@@ -295,11 +295,53 @@ export function blockedRoadMarkerIcon(roadName) {
     className: '',
     iconSize: [0, 0],
     iconAnchor: [48, 12],
-    html: `<div class="map-pill-label" style="display:inline-flex;align-items:center;gap:5px;background:rgba(127,29,29,0.95);border-color:#fb7185;border-radius:999px;padding:2.5px 9px;">
+    // .block-leader stays hidden unless declutterBlockLabels() pushes this label down to avoid
+    // another one; it then draws a thin line back up to the road.
+    html: `<div class="map-pill-label block-label" style="position:relative;display:inline-flex;align-items:center;gap:5px;background:rgba(127,29,29,0.95);border-color:#fb7185;border-radius:999px;padding:2.5px 9px;">
+      <span class="block-leader" style="display:none;position:absolute;left:47px;width:2px;background:#fb7185;pointer-events:none;"></span>
       ${stopSvg}
       <span style="color:#fecdd3;font:700 9.5px 'JetBrains Mono',monospace;">BLOCKED · ${esc(roadName)}</span>
     </div>`
   });
+}
+
+/**
+ * Stop blocked-road labels covering each other. Labels sit at their road's midpoint; when two
+ * overlap on screen, the lower one is pushed down just below the other (top to bottom), with a
+ * thin line back to its road. Pass the label markers; call again after every zoom.
+ */
+export function declutterBlockLabels(markers) {
+  const GAP = 3;
+  const items = markers
+    .map(m => m.getElement()?.querySelector('.block-label'))
+    .filter(Boolean);
+  items.forEach(el => {               // reset, so we measure each label at its true spot
+    el.style.marginTop = '0px';
+    el.querySelector('.block-leader').style.display = 'none';
+  });
+  const boxes = items
+    .map(el => ({ el, r: el.getBoundingClientRect() }))
+    .sort((a, b) => a.r.top - b.r.top || a.r.left - b.r.left);
+  const placed = [];
+  for (const { el, r } of boxes) {
+    let dy = 0;
+    for (let tries = 0; tries < 20; tries++) {
+      const hit = placed.find(p =>
+        r.left < p.right && r.right > p.left && r.top + dy < p.bottom && r.bottom + dy > p.top);
+      if (!hit) break;
+      dy = hit.bottom - r.top + GAP;
+    }
+    if (dy > 0) {
+      el.style.marginTop = `${dy}px`;
+      const leader = el.querySelector('.block-leader');
+      // the road point is 12px below the label's original top (iconAnchor y)
+      const len = Math.max(0, dy - 12);
+      leader.style.top = `-${len}px`;
+      leader.style.height = `${len}px`;
+      leader.style.display = len > 0 ? 'block' : 'none';
+    }
+    placed.push({ left: r.left, right: r.right, top: r.top + dy, bottom: r.bottom + dy });
+  }
 }
 
 export function incidentMarkerIcon(rank, type, showLabel, isSelected = false) {

@@ -37,6 +37,7 @@ import {
 import {
   blockedRoadMarkerIcon,
   createVehicleDivIcon,
+  declutterBlockLabels,
   hospitalMarkerIcon,
   incidentMarkerIcon,
   stationMarkerIcon,
@@ -68,6 +69,7 @@ export default function TacticalMap({
   const initialCenteredRef = useRef(false);
   const simRef = useRef({ running: true, speed: 1, lastTs: 0, vehicles: {} });
   const layersPopoverRef = useRef(null);
+  const blockLabelsRef = useRef([]); // blocked-road label markers, kept apart by declutterBlockLabels
 
   // Base map mode: Satellite or Traffic Streets
   const [baseLayer, setBaseLayer] = useState('satellite');
@@ -170,12 +172,20 @@ export default function TacticalMap({
 
     let rafId = 0;
     let lastUiSync = 0;
+    let lastDeclutter = 0;
 
     const tick = (ts) => {
       const sim = simRef.current;
       if (!sim.lastTs) sim.lastTs = ts;
       const dt = Math.min(0.1, (ts - sim.lastTs) / 1000);
       sim.lastTs = ts;
+
+      // Blocked-road labels: overlap changes with zoom / resize / redraw and Leaflet positions
+      // markers asynchronously, so simply re-space them twice a second (cheap: a few labels).
+      if (ts - lastDeclutter > 500) {
+        lastDeclutter = ts;
+        declutterBlockLabels(blockLabelsRef.current);
+      }
 
       if (sim.running) {
         const stepDt = dt * sim.speed;
@@ -655,6 +665,7 @@ export default function TacticalMap({
       if (roadSig !== lastRoadSigRef.current) {
         lastRoadSigRef.current = roadSig;
         roadLayer.clearLayers();
+        blockLabelsRef.current = [];
 
         const roadsToDraw = (state.roads || []).filter(r => showRoads || (showBlockedRoads && r.blocked));
         if (roadsToDraw.length > 0) {
@@ -733,6 +744,7 @@ export default function TacticalMap({
               const bMarker = L.marker(mid, { icon: blockedRoadMarkerIcon(r.name), zIndexOffset: 500 });
               if (onToggleRoad) bMarker.on('click', () => onToggleRoad(r.id));
               bMarker.addTo(roadLayer);
+              blockLabelsRef.current.push(bMarker);
             }
           });
         }
