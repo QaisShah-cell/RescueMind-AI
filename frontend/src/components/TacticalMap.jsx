@@ -1162,6 +1162,15 @@ export default function TacticalMap({
             const laneOffset = -14 - idx * 10;
             const hospShort = h.name.replace(' Hospital', '').replace(' Teaching', '');
 
+            // Patient counts can change without the route changing (triage confirmed, beds freed),
+            // so keep them in sync on every plan update, not only when the route changes.
+            if (existing) {
+              existing.reservedBeds = h.reserved;
+              existing.ambCount = h.ambulances || 1;
+              existing.trips = h.trips || 1;
+              existing.trip = Math.min(existing.trip || 1, existing.trips);
+            }
+
             if (!existing) {
               const metricsA = buildPolylineMetrics(toIncGeo.pts, toIncGeo.segBoundaries);
               const metricsB = buildPolylineMetrics(toHospGeo.pts, toHospGeo.segBoundaries);
