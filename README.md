@@ -3,7 +3,7 @@
 
 Citizens report emergencies, and the AI engine immediately decides **which incident is most urgent, which rescue team to send, which route to take, how many people need hospital, and which hospitals take them**. Whenever something changes (a road gets blocked, a team becomes unavailable, beds fill up) the whole plan is rebuilt automatically and the changes are explained.
 
-**Live demo:** https://rescuemind-ai-five.vercel.app · **Simple flowcharts:** [PROJECT_FLOW.md](PROJECT_FLOW.md) · **Technical architecture:** [ARCHITECTURE.md](ARCHITECTURE.md)
+**Live demo:** https://rescuemind-ai-five.vercel.app · **Simple flowcharts:** [PROJECT_FLOW.md](PROJECT_FLOW.md)
 
 ---
 
