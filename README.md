@@ -135,10 +135,44 @@ At the top of `backend/ai.py`: `AMBULANCE_CAPACITY`, `MAX_AMBULANCES_PER_HOSPITA
 
 ---
 
-## Tests
-**147 automated tests.** The AI engine has 132 in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity; estimate vs caller vs confirmed), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, the bed waiting list, and plan stability (a committed team/hospital is kept for small gains, but replaced when it is much slower or unavailable).
+## Hospital data
+**Total beds are published figures**, collected in December 2026. Sources vary in quality and sometimes disagree, so treat them as approximate; the bed strengths quoted from a government report (Dawn, 2022) are preferred over Wikipedia.
 
-[`tests/test_security.py`](tests/test_security.py) has 15 more, run on a throw-away database: no plain-text passwords, coordinators blocked from admin actions, admins can set but not read hospital passwords, logins expire, the wrong-password lockout, masked caller details on tracking, and the Vercel-safe parts (lockout stored in the database, one bed-turnover round per interval).
+**Occupied beds are simulated.** No public live feed of free beds was found, so every hospital starts 92% full. That level is based on Gallup Pakistan's analysis of FY 2023-24 data, which found [occupancy above 90% in Punjab's teaching hospitals](https://gallup.com.pk/post/39145); applying it to private hospitals is our assumption.
+
+| Hospital | Total beds | Source |
+|---|---|---|
+| UOL Teaching Hospital | 400 | [directory (400+)](https://www.marham.pk/hospitals/lahore/the-university-of-lahore-teaching-hospital/bhubtian-chowk-raiwind-road) |
+| Sharif Medical City Hospital | 500 | [directory](https://healthwire.pk/hospitals/lahore/sharif-medical-city-hospital) |
+| Bahria International Hospital | 100 | [hospital's Facebook page](https://www.facebook.com/BahriaTownHospitalLhr/) |
+| Akhter Saeed Trust Hospital | 300 | [hospital's Facebook page](https://www.facebook.com/AkhtarSaeedTrustHospital/) |
+| Evercare Hospital Lahore | 270 | [operator](https://evercaregroup.com/companies/pakistan/) |
+| Shaukat Khanum Hospital | 195 | [Wikipedia](https://en.wikipedia.org/wiki/Shaukat_Khanum_Memorial_Cancer_Hospital_and_Research_Centre) |
+| Doctors Hospital | 250 | [Wikipedia](https://en.wikipedia.org/wiki/Doctors_Hospital,_Lahore) |
+| Farooq Hospital Westwood | 220 | [hospital website](https://farooqhospitals.com/westwood) |
+| Jinnah Hospital | 1,500 | [government report via Dawn](https://www.dawn.com/news/1698721) |
+| Shaikh Zayed Hospital | 1,030 | [Wikipedia](https://en.wikipedia.org/wiki/Shaikh_Zayed_Hospital,_Lahore) |
+| Ittefaq Hospital | 435 | [directory](https://www.marham.pk/hospitals/lahore/ittefaq-hospital-trust/model-town) |
+| Hameed Latif Hospital | 250 | [property blog](https://www.graana.com/blog/hospitals-in-lahore/) |
+| Lahore General Hospital | 1,600 | [Wikipedia](https://en.wikipedia.org/wiki/Lahore_General_Hospital) |
+| Indus Hospital Kahna | 116 | [hospital website](https://indushospital.org.pk/tehsil-headquarter-hospital-kahna-nau-lahore/) |
+| Omar Hospital & Cardiac | 110 | [directory](https://www.marham.pk/hospitals/lahore/omar-hospital-cardiac-centre/jail-road) |
+| Services Hospital | 1,600 | [government report via Dawn](https://www.dawn.com/news/1698721) |
+| Fatima Memorial Hospital | 510 | [Wikipedia](https://en.wikipedia.org/wiki/Fatima_Memorial_Hospital) |
+| Sir Ganga Ram Hospital | 954 | [government report via Dawn](https://www.dawn.com/news/1698721) |
+| Mayo Hospital | 2,484 | [government report via Dawn](https://www.dawn.com/news/1698721) |
+| CMH Lahore | 1,100 | [Wikipedia](https://en.wikipedia.org/wiki/Combined_Military_Hospital_Lahore) |
+| National Hospital DHA | 250 | [directory (250+)](https://www.marham.pk/hospitals/lahore/national-hospital/dha-defence) |
+| PKLI Hospital DHA Phase 6 | 800 | [Wikipedia (planned capacity)](https://en.wikipedia.org/wiki/Pakistan_Kidney_and_Liver_Institute) |
+| Shalimar Hospital | 500 | [Wikipedia](https://en.wikipedia.org/wiki/Shalamar_Hospital) |
+| Govt Hospital Shahdara | 203 | [official page (203 working of 300)](https://www.fjmu.edu.pk/govt-teaching-hospital-shahdara/) |
+
+---
+
+## Tests
+**149 automated tests.** The AI engine has 132 in [`tests/test_ai.py`](tests/test_ai.py): priority score, A\* (shortest path, blocked roads, traffic, unreachable), triage (everyone counted for every type/severity; estimate vs caller vs confirmed), ambulance trips, the Hungarian algorithm checked against brute force, a case where optimal allocation beats greedy, one-team-per-incident, the bed waiting list, and plan stability (a committed team/hospital is kept for small gains, but replaced when it is much slower or unavailable).
+
+[`tests/test_security.py`](tests/test_security.py) has 17 more, run on a throw-away database: no plain-text passwords, coordinators blocked from admin actions, admins can set but not read hospital passwords, logins expire, the wrong-password lockout, masked caller details on tracking, and the Vercel-safe parts (lockout stored in the database, one bed-turnover round per interval) and the one-time hospital bed upgrade.
 
 ```
 venv\Scripts\python -m pip install -r requirements-dev.txt

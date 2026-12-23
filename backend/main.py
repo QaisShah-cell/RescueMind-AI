@@ -32,6 +32,7 @@ app.add_middleware(
 )
 db.init_db()
 db.secure_passwords()  # upgrade any plain-text passwords to hashes
+db.upgrade_hospital_beds()  # older databases: made-up bed totals -> published ones
 
 SKILLS = ["medical", "fire", "rescue", "water"]
 BED_TURNOVER_INTERVAL_SEC = 22

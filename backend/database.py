@@ -434,33 +434,65 @@ TEAMS = [
 ]
 
 # 24 Major Hospitals across Lahore with real GPS coordinates & officer credentials
+# total_beds: published figures collected December 2026 (source for each: README, "Hospital data").
+# occupied_beds: SIMULATED at 92% because no public live feed exists. Gallup Pakistan reports occupancy
+# above 90% in Punjab's teaching hospitals (FY 2023-24): https://gallup.com.pk/post/39145
 # (name, node_id, total_beds, occupied_beds, real_lat, real_lon, officer_password)
 HOSPITALS = [
-    ("UOL Teaching Hospital", 19, 130, 82, 31.4027, 74.2326, "uol123"),
-    ("Sharif Medical City Hospital", 20, 145, 92, 31.3455, 74.2260, "sharif123"),
-    ("Bahria International Hospital", 38, 135, 84, 31.3688, 74.1855, "bahria123"),
-    ("Akhter Saeed Trust Hospital", 38, 115, 74, 31.3845, 74.1980, "akhter123"),
-    ("Evercare Hospital Lahore", 11, 115, 68, 31.4370, 74.2809, "evercare123"),
-    ("Shaukat Khanum Hospital", 10, 105, 68, 31.4622, 74.2694, "shaukat123"),
-    ("Doctors Hospital", 10, 95, 58, 31.4795, 74.2801, "doctors123"),
-    ("Farooq Hospital Westwood", 40, 95, 56, 31.4565, 74.2245, "farooq123"),
-    ("Jinnah Hospital", 29, 155, 104, 31.4847, 74.2968, "jinnah123"),
-    ("Shaikh Zayed Hospital", 9, 120, 82, 31.5091, 74.3090, "shaikh123"),
-    ("Ittefaq Hospital", 8, 95, 58, 31.4810, 74.3248, "ittefaq123"),
-    ("Hameed Latif Hospital", 29, 105, 65, 31.5055, 74.3230, "hameed123"),
-    ("Lahore General Hospital", 30, 145, 98, 31.4554, 74.3501, "lgh123"),
-    ("Indus Hospital Kahna", 32, 120, 72, 31.3720, 74.3655, "indus123"),
-    ("Omar Hospital & Cardiac", 5, 90, 54, 31.5365, 74.3370, "omar123"),
-    ("Services Hospital", 5, 130, 86, 31.5403, 74.3312, "services123"),
-    ("Fatima Memorial Hospital", 5, 110, 72, 31.5458, 74.3250, "fmh123"),
-    ("Sir Ganga Ram Hospital", 4, 120, 82, 31.5544, 74.3207, "gangaram123"),
-    ("Mayo Hospital", 4, 180, 126, 31.5705, 74.3137, "mayo123"),
-    ("CMH Lahore", 14, 125, 80, 31.5409, 74.3727, "cmh123"),
-    ("National Hospital DHA", 12, 95, 58, 31.4840, 74.3970, "national123"),
-    ("PKLI Hospital DHA Phase 6", 34, 140, 82, 31.4570, 74.4555, "pkli123"),
-    ("Shalimar Hospital", 16, 110, 72, 31.5715, 74.3690, "shalimar123"),
-    ("Govt Hospital Shahdara", 21, 105, 62, 31.6225, 74.2895, "shahdara123"),
+    ("UOL Teaching Hospital", 19, 400, 368, 31.4027, 74.2326, "uol123"),
+    ("Sharif Medical City Hospital", 20, 500, 460, 31.3455, 74.2260, "sharif123"),
+    ("Bahria International Hospital", 38, 100, 92, 31.3688, 74.1855, "bahria123"),
+    ("Akhter Saeed Trust Hospital", 38, 300, 276, 31.3845, 74.1980, "akhter123"),
+    ("Evercare Hospital Lahore", 11, 270, 248, 31.4370, 74.2809, "evercare123"),
+    ("Shaukat Khanum Hospital", 10, 195, 179, 31.4622, 74.2694, "shaukat123"),
+    ("Doctors Hospital", 10, 250, 230, 31.4795, 74.2801, "doctors123"),
+    ("Farooq Hospital Westwood", 40, 220, 202, 31.4565, 74.2245, "farooq123"),
+    ("Jinnah Hospital", 29, 1500, 1380, 31.4847, 74.2968, "jinnah123"),
+    ("Shaikh Zayed Hospital", 9, 1030, 948, 31.5091, 74.3090, "shaikh123"),
+    ("Ittefaq Hospital", 8, 435, 400, 31.4810, 74.3248, "ittefaq123"),
+    ("Hameed Latif Hospital", 29, 250, 230, 31.5055, 74.3230, "hameed123"),
+    ("Lahore General Hospital", 30, 1600, 1472, 31.4554, 74.3501, "lgh123"),
+    ("Indus Hospital Kahna", 32, 116, 107, 31.3720, 74.3655, "indus123"),
+    ("Omar Hospital & Cardiac", 5, 110, 101, 31.5365, 74.3370, "omar123"),
+    ("Services Hospital", 5, 1600, 1472, 31.5403, 74.3312, "services123"),
+    ("Fatima Memorial Hospital", 5, 510, 469, 31.5458, 74.3250, "fmh123"),
+    ("Sir Ganga Ram Hospital", 4, 954, 878, 31.5544, 74.3207, "gangaram123"),
+    ("Mayo Hospital", 4, 2484, 2285, 31.5705, 74.3137, "mayo123"),
+    ("CMH Lahore", 14, 1100, 1012, 31.5409, 74.3727, "cmh123"),
+    ("National Hospital DHA", 12, 250, 230, 31.4840, 74.3970, "national123"),
+    ("PKLI Hospital DHA Phase 6", 34, 800, 736, 31.4570, 74.4555, "pkli123"),
+    ("Shalimar Hospital", 16, 500, 460, 31.5715, 74.3690, "shalimar123"),
+    ("Govt Hospital Shahdara", 21, 203, 187, 31.6225, 74.2895, "shahdara123"),
 ]
+
+# The made-up totals used before the published figures; lets existing databases be upgraded once.
+OLD_DEMO_BEDS = {
+    "UOL Teaching Hospital": 130,
+    "Sharif Medical City Hospital": 145,
+    "Bahria International Hospital": 135,
+    "Akhter Saeed Trust Hospital": 115,
+    "Evercare Hospital Lahore": 115,
+    "Shaukat Khanum Hospital": 105,
+    "Doctors Hospital": 95,
+    "Farooq Hospital Westwood": 95,
+    "Jinnah Hospital": 155,
+    "Shaikh Zayed Hospital": 120,
+    "Ittefaq Hospital": 95,
+    "Hameed Latif Hospital": 105,
+    "Lahore General Hospital": 145,
+    "Indus Hospital Kahna": 120,
+    "Omar Hospital & Cardiac": 90,
+    "Services Hospital": 130,
+    "Fatima Memorial Hospital": 110,
+    "Sir Ganga Ram Hospital": 120,
+    "Mayo Hospital": 180,
+    "CMH Lahore": 125,
+    "National Hospital DHA": 95,
+    "PKLI Hospital DHA Phase 6": 140,
+    "Shalimar Hospital": 110,
+    "Govt Hospital Shahdara": 105,
+}
+BED_DATA_VERSION = "2026-12"
 
 STAFF_USERS = [
     ("admin", "admin123", "admin", "System Administrator"),
@@ -778,6 +810,20 @@ def init_db():
     conn.close()
 
 
+def upgrade_hospital_beds():
+    """Once per database: replace the old made-up bed totals with the published ones.
+    Hospitals whose total was edited by hand are left alone, and no reports are touched."""
+    row = get_meta("bed_data_version")
+    if row and row["value"] == BED_DATA_VERSION:
+        return
+    for name, _node, total, occupied, *_rest in HOSPITALS:
+        execute(
+            "UPDATE hospitals SET total_beds=?, occupied_beds=? WHERE name=? AND total_beds=?",
+            (total, occupied, name, OLD_DEMO_BEDS[name]),
+        )
+    upsert_meta("bed_data_version", BED_DATA_VERSION)
+
+
 def reset_db():
     """Delete operational data and restore fresh v4.0 seed data."""
     conn = get_conn()
@@ -794,6 +840,7 @@ def reset_db():
     conn.close()
     init_db()
     secure_passwords()
+    upgrade_hospital_beds()
 
 
 def add_demo_reports():

@@ -215,3 +215,29 @@ def test_bed_turnover_runs_on_request_only_after_the_interval(app, monkeypatch):
     db.upsert_meta(main.TURNOVER_META_KEY, f"{now - 3600:.3f}")       # an hour asleep
     main._maybe_bed_turnover()
     assert len(ticks) == 1 + main.MAX_CATCHUP_TICKS                   # catch-up is capped
+
+
+# ------------------------------------------------------------------ published hospital beds
+def test_old_bed_totals_are_upgraded_once_and_manual_edits_kept(app):
+    _, db = app
+    beds = lambda n: db.query("SELECT total_beds FROM hospitals WHERE name=?", (n,), one=True)["total_beds"]
+    assert beds("Mayo Hospital") == 2484                              # fresh database: published total
+    try:
+        db.execute("UPDATE hospitals SET total_beds=180, occupied_beds=126 WHERE name='Mayo Hospital'")
+        db.execute("UPDATE hospitals SET total_beds=777 WHERE name='Jinnah Hospital'")
+        db.upsert_meta("bed_data_version", "old")
+        db.upgrade_hospital_beds()
+        assert beds("Mayo Hospital") == 2484                          # old demo value replaced
+        assert beds("Jinnah Hospital") == 777                         # edited by hand: kept
+        db.execute("UPDATE hospitals SET total_beds=180 WHERE name='Mayo Hospital'")
+        db.upgrade_hospital_beds()
+        assert beds("Mayo Hospital") == 180                           # runs only once
+    finally:
+        for n, _node, total, occ, *_ in db.HOSPITALS:
+            db.execute("UPDATE hospitals SET total_beds=?, occupied_beds=? WHERE name=?", (total, occ, n))
+
+
+def test_every_hospital_has_beds_and_an_old_value_to_upgrade_from(app):
+    _, db = app
+    assert {h[0] for h in db.HOSPITALS} == set(db.OLD_DEMO_BEDS)
+    assert all(0 < h[3] < h[2] for h in db.HOSPITALS)
